@@ -29,10 +29,13 @@ function mountains(x: number, z: number) {
   const a = Math.atan2(z, x);
   const ridge = 0.6 + 0.4 * Math.sin(a * 7 + 1) * Math.sin(a * 3 - 0.5) + 0.2 * Math.sin(a * 17);
   // Ridged detail so slopes break into spurs and gullies instead of smooth domes
-  const rug = 1 - Math.abs(Math.sin(x * 0.07 + Math.sin(z * 0.05) * 2.2) * Math.cos(z * 0.065 - x * 0.02));
-  const rug2 = 1 - Math.abs(Math.sin(x * 0.17 - z * 0.11 + 0.8));
+  // Soft abs (sqrt(v² + e)) keeps the creases from turning into sawtooth facets on the mesh.
+  // The second, finer crease is domain-warped so it doesn't read as parallel ripples.
+  const sabs = (v: number, e: number) => Math.sqrt(v * v + e);
+  const rug = 1 - sabs(Math.sin(x * 0.07 + Math.sin(z * 0.05) * 2.2) * Math.cos(z * 0.065 - x * 0.02), 0.03);
+  const rug2 = 1 - sabs(Math.sin(x * 0.17 - z * 0.11 + 0.8 + Math.sin(z * 0.043) * 2.5 + Math.sin(x * 0.031) * 1.7), 0.04);
   const m = smoothstep(WORLD_RADIUS * 1.05, WORLD_RADIUS * 1.9, r);
-  return m * (55 * ridge + 16 * rug * rug + 5 * rug2) - m * 8;
+  return m * (55 * ridge + 16 * rug * rug + 3 * rug2) - m * 8;
 }
 
 // Flat pads where things stand, so gers don't float or sink.
@@ -49,10 +52,25 @@ const ovooApproach = (() => {
   const d = Math.hypot(dx, dz);
   return [OVOO.x + (dx / d) * (OVOO.radius + 2), OVOO.z + (dz / d) * (OVOO.radius + 2)];
 })();
-export const TRACKS: [number, number, number, number][] = [
-  [SPAWN.x, SPAWN.z, CAMP_HUB.x, CAMP_HUB.z],
-  ...GER_SITES.map((s) => [CAMP_HUB.x, CAMP_HUB.z, s.x, s.z + s.radius] as [number, number, number, number]),
-  [SPAWN.x, SPAWN.z, ovooApproach[0], ovooApproach[1]],
+// Each track bends: inner points are pushed sideways (metres, + is left of travel) so paths curve gently.
+type Seg = [number, number, number, number];
+function bend(ax: number, az: number, bx: number, bz: number, offsets: number[]): Seg[] {
+  const len = Math.hypot(bx - ax, bz - az);
+  const [nx, nz] = [-(bz - az) / len, (bx - ax) / len];
+  const pts = [[ax, az]];
+  offsets.forEach((o, i) => {
+    const t = (i + 1) / (offsets.length + 1);
+    pts.push([ax + (bx - ax) * t + nx * o, az + (bz - az) * t + nz * o]);
+  });
+  pts.push([bx, bz]);
+  return pts.slice(1).map((b, i) => [pts[i][0], pts[i][1], b[0], b[1]]);
+}
+const gerBends = [[2, -1.5], [-2.5, 1.8], [2.2, -2], [-2, 2.5], [2.8, -1.6]];
+
+export const TRACKS: Seg[] = [
+  ...bend(SPAWN.x, SPAWN.z, CAMP_HUB.x, CAMP_HUB.z, [1.5]),
+  ...GER_SITES.flatMap((s, i) => bend(CAMP_HUB.x, CAMP_HUB.z, s.x, s.z + s.radius, gerBends[i % gerBends.length])),
+  ...bend(SPAWN.x, SPAWN.z, ovooApproach[0], ovooApproach[1], [-3, 1.5]),
 ];
 
 export function heightAt(x: number, z: number): number {
@@ -95,10 +113,12 @@ float tMountains(vec2 p) {
   float r = length(p);
   float a = atan(p.y, p.x);
   float ridge = 0.6 + 0.4 * sin(a * 7.0 + 1.0) * sin(a * 3.0 - 0.5) + 0.2 * sin(a * 17.0);
-  float rug = 1.0 - abs(sin(p.x * 0.07 + sin(p.y * 0.05) * 2.2) * cos(p.y * 0.065 - p.x * 0.02));
-  float rug2 = 1.0 - abs(sin(p.x * 0.17 - p.y * 0.11 + 0.8));
+  float v1 = sin(p.x * 0.07 + sin(p.y * 0.05) * 2.2) * cos(p.y * 0.065 - p.x * 0.02);
+  float v2 = sin(p.x * 0.17 - p.y * 0.11 + 0.8 + sin(p.y * 0.043) * 2.5 + sin(p.x * 0.031) * 1.7);
+  float rug = 1.0 - sqrt(v1 * v1 + 0.03);
+  float rug2 = 1.0 - sqrt(v2 * v2 + 0.04);
   float m = smoothstep(${f(WORLD_RADIUS * 1.05)}, ${f(WORLD_RADIUS * 1.9)}, r);
-  return m * (55.0 * ridge + 16.0 * rug * rug + 5.0 * rug2) - m * 8.0;
+  return m * (55.0 * ridge + 16.0 * rug * rug + 3.0 * rug2) - m * 8.0;
 }
 float tHeight(vec2 p) {
   float h = tRolling(p) + tHill(p);
@@ -130,3 +150,61 @@ ${[...GER_SITES, { ...OVOO }]
 `;
 
 export { smoothstep };
+
+/** Wind clock in seconds, shared by the grass blades and the ground so gust waves line up. Grass advances it. */
+export const windTime = { value: 0 };
+
+/**
+ * Shared GLSL for anything that grows on or moves with the steppe: value noise, the wind field
+ * and the grass colour field. Grass and the terrain both use sGrassTint, so the ground seen past
+ * the last blade is the same colour as the blades.
+ */
+export const STEPPE_GLSL = /* glsl */ `
+float sHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float sNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(sHash(i), sHash(i + vec2(1.0, 0.0)), u.x), mix(sHash(i + vec2(0.0, 1.0)), sHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+const vec2 WIND_DIR = vec2(0.9326, 0.3609);
+/** Gust strength 0..1. Long fronts lie across the wind and roll downwind at about 6 m/s. */
+float sGust(vec2 p, float t) {
+  vec2 q = p - WIND_DIR * t * 6.0;
+  vec2 r = vec2(dot(q, WIND_DIR), dot(q, vec2(-WIND_DIR.y, WIND_DIR.x)));
+  float n = sNoise(vec2(r.x * 0.05, r.y * 0.018)) * 0.7 + sNoise(vec2(r.x * 0.13, r.y * 0.06) + 5.3) * 0.3;
+  return smoothstep(0.42, 0.82, n) * (0.75 + 0.25 * sin(t * 0.21));
+}
+/** 0 = lush green, 1 = dry gold: broad drifts plus smaller patches. */
+float sDry(vec2 p) {
+  return clamp(sNoise(p * 0.016 + 2.7) * 0.75 + sNoise(p * 0.09) * 0.35 - 0.08, 0.0, 1.0);
+}
+/** Albedo of the grass layer at p (linear). */
+vec3 sGrassTint(vec2 p) {
+  float d = sDry(p);
+  vec3 lush = vec3(0.072, 0.128, 0.036); // steppe green, kept short of lime
+  vec3 dry = vec3(0.165, 0.150, 0.055);
+  return mix(lush, dry, smoothstep(0.25, 0.85, d));
+}
+/** Average albedo of a grass canopy seen from above: blade colour with darker roots and straw tips,
+ *  shaded a little by the canopy. The ground uses it where the blades thin out, so no edge shows. */
+vec3 sCanopy(vec2 p) {
+  vec3 t = sGrassTint(p);
+  vec3 c = mix(t * vec3(0.86, 0.84, 0.80), vec3(0.30, 0.25, 0.11), 0.06 + 0.2 * sDry(p)) * 0.9;
+  // 25% toward olive straw, so the open valley floor doesn't read as lime.
+  return mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))) * vec3(1.15, 1.0, 0.6), 0.25);
+}
+/** How bright the meadow floor is next to its canopy colour at a distance: dark, green root shade
+ *  between the near blades, then the brighter sunlit canopy from afar (upright blades catch more sun).
+ *  The ground and the far blades both use it, so the far blades melt into the ground. */
+/** Light through the canopy when looking toward the sun lifts the meadow to gold-green. V points
+ *  from the surface to the camera. A colour multiplier for the ground and far blades, which are
+ *  too small to light one by one; the near blades compute the same light per blade. */
+vec3 sBacklit(vec3 V, vec3 sunDir) {
+  float toSun = max(dot(normalize(-V.xz), normalize(sunDir.xz)), 0.0) * smoothstep(-0.2, 0.3, -V.y + 0.3);
+  return 1.0 + (pow(toSun, 2.5) * 0.8 + pow(clamp(dot(-V, sunDir), 0.0, 1.0), 3.0) * 0.4) * vec3(0.55, 0.5, 0.14);
+}
+vec3 sFloorShade(float dist) {
+  // Far: seen at a low angle you mostly see the sunlit upper halves of blades, so warmer than the canopy.
+  return mix(vec3(0.46, 0.56, 0.4), vec3(1.3, 1.22, 0.86), smoothstep(6.0, 40.0, dist));
+}
+`;

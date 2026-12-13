@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Marcellus } from "next/font/google";
+import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -7,10 +7,17 @@ const geistSans = Geist({
   subsets: ["latin"],
 });
 
-// Display face for titles and signs: flared, carved-letter feel that suits painted wood.
-const marcellus = Marcellus({
-  variable: "--font-marcellus",
+// Small tracked labels and figures.
+const geistMono = Geist_Mono({
+  variable: "--font-geist-mono",
+  subsets: ["latin"],
+});
+
+// Display face: a narrow, high-contrast serif used large and light, never bold.
+const serif = Instrument_Serif({
+  variable: "--font-serif",
   weight: "400",
+  style: ["normal", "italic"],
   subsets: ["latin"],
 });
 
@@ -24,7 +31,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#0e1b33",
+  themeColor: "#0f1726",
 };
 
 export default function RootLayout({
@@ -33,7 +40,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${marcellus.variable} antialiased`}>
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} ${serif.variable} antialiased`}>
       <body>{children}</body>
     </html>
   );

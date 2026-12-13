@@ -2,7 +2,7 @@
 import { chromium } from "@playwright/test";
 const url = process.argv[2] ?? "http://localhost:3000/?qa";
 const out = "artifacts/closeups";
-const browser = await chromium.launch({ args: ["--use-angle=d3d11", "--enable-gpu"] });
+const browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--use-angle=metal", "--enable-gpu"] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 await page.goto(url);
 await page.waitForFunction(() => window.__steppe && window.__THREE_GAME_TEST_HOOKS__, null, { timeout: 60000 });

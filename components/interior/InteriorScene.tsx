@@ -2,7 +2,7 @@
 
 import { Environment, Lightformer, OrbitControls } from "@react-three/drei";
 import { useThree } from "@react-three/fiber";
-import { useLayoutEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo } from "react";
 import * as THREE from "three";
 import { gerById } from "@/content/gers";
 import { projectsInGer } from "@/content/projects";
@@ -61,6 +61,14 @@ function InteriorCamera() {
     };
   }, [camera, pose]);
 
+  // QA: lets headless review scripts aim the interior camera (controls own the look direction).
+  const controls = useThree((s) => s.controls);
+  useEffect(() => {
+    const w = window as unknown as { __interiorControls?: unknown };
+    w.__interiorControls = controls;
+    return () => void delete w.__interiorControls;
+  }, [controls]);
+
   // Look-around in place: orbit a point 0.6 m ahead, so the camera never leaves the door area.
   return (
     <OrbitControls
@@ -70,12 +78,12 @@ function InteriorCamera() {
       enablePan={false}
       enableZoom={false}
       enableDamping
-      dampingFactor={0.08}
+      dampingFactor={0.045}
       minDistance={0.6}
       maxDistance={0.6}
       minPolarAngle={0.8}
       maxPolarAngle={1.95}
-      rotateSpeed={-0.32}
+      rotateSpeed={-0.26}
     />
   );
 }
@@ -94,19 +102,20 @@ export function InteriorScene({ gerId }: { gerId: GerId }) {
 
   return (
     <>
-      <color attach="background" args={["#1a120c"]} />
+      <color attach="background" args={["#120c08"]} />
 
-      {/* Fill: warm bounce from the felt, cool sky from the crown, and a soft custom IBL for metals. */}
-      <ambientLight intensity={0.22} color="#fff1dd" />
-      <hemisphereLight args={["#e4ebf7", "#7a5236", 1.0]} />
-      <Environment resolution={32} environmentIntensity={0.45}>
+      {/* Low fill so the crown, the sun pool and the stove do the lighting: sky-cool from
+          above, felt-warm bounce from below, and a dim custom IBL so metals have something to hold. */}
+      <ambientLight intensity={0.05} color="#ffe6c8" />
+      <hemisphereLight args={["#c4d0e2", "#5a3520", 0.55]} />
+      <Environment resolution={32} environmentIntensity={0.32}>
         <mesh scale={30}>
           <sphereGeometry args={[1, 16, 8]} />
-          <meshBasicMaterial color="#5a3f2c" side={THREE.BackSide} />
+          <meshBasicMaterial color="#3a271a" side={THREE.BackSide} />
         </mesh>
-        <Lightformer form="circle" intensity={4} color="#e8f0ff" position={[0, 9, 0]} rotation-x={Math.PI / 2} scale={5} />
-        <Lightformer form="rect" intensity={1.6} color="#ffb070" position={[0, 0.6, 4]} scale={[4, 1.2, 1]} />
-        <Lightformer form="rect" intensity={0.8} color="#f3e6cf" position={[-6, 2, 0]} rotation-y={Math.PI / 2} scale={[8, 2, 1]} />
+        <Lightformer form="circle" intensity={5} color="#eef3ff" position={[0, 9, 0]} rotation-x={Math.PI / 2} scale={4} />
+        <Lightformer form="rect" intensity={1.4} color="#ff9a52" position={[0, 0.5, 4]} scale={[3, 0.8, 1]} />
+        <Lightformer form="rect" intensity={0.35} color="#f3e6cf" position={[-6, 2, 0]} rotation-y={Math.PI / 2} scale={[8, 2, 1]} />
       </Environment>
 
       <Daylight narrow={narrow} />

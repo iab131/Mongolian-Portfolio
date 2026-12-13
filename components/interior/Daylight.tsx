@@ -10,7 +10,7 @@ import { TOONO_R, TOONO_Y } from "./kit";
 // additive light shaft, and slow dust motes drifting inside it.
 
 const TOP = new THREE.Vector3(0, TOONO_Y + 0.4, 0);
-const FLOOR = new THREE.Vector3(-1.35, 0, -1.25); // where the sun pool lands
+const FLOOR = new THREE.Vector3(0.7, 0, -1.6); // where the sun pool lands: in view from the door, between pillar and table
 const TOP_R = TOONO_R * 0.78;
 const BOT_R = 1.1;
 const H = TOP.y;
@@ -29,8 +29,9 @@ function shaftGeometry() {
 }
 
 const shaftVert = /* glsl */ `
-  varying vec3 vN; varying vec3 vV; varying float vH;
+  varying vec3 vN; varying vec3 vV; varying float vH; varying float vU;
   void main(){
+    vU = uv.x;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vN = normalize(normalMatrix * normal);
     vV = normalize(-mv.xyz);
@@ -38,14 +39,18 @@ const shaftVert = /* glsl */ `
     gl_Position = projectionMatrix * mv;
   }`;
 const shaftFrag = /* glsl */ `
-  uniform vec3 uColor; uniform float uOpacity; uniform float uH;
-  varying vec3 vN; varying vec3 vV; varying float vH;
+  uniform vec3 uColor; uniform float uOpacity; uniform float uH; uniform float uTime;
+  varying vec3 vN; varying vec3 vV; varying float vH; varying float vU;
   void main(){
     float facing = abs(dot(normalize(vN), normalize(vV)));
-    float edge = pow(facing, 2.2);              // soft silhouette edges
+    float edge = pow(facing, 2.6);              // soft silhouette edges
     float h = vH / uH;
-    float fade = smoothstep(0.0, 0.35, h) * (0.55 + 0.45 * h); // brighter near the crown
-    gl_FragColor = vec4(uColor * edge * fade * uOpacity, 1.0);
+    float fade = smoothstep(0.0, 0.5, h) * (0.4 + 0.6 * h); // brighter near the crown
+    // god-ray streaks: the toono spokes and drifting smoke break up the beam
+    float a = vU * 6.2832;
+    float streak = 0.6 + 0.25 * sin(a * 8.0 + 0.4) + 0.15 * sin(a * 23.0 + uTime * 0.15 + h * 3.0);
+    float drift = 0.85 + 0.15 * sin(h * 9.0 - uTime * 0.4 + a * 3.0);
+    gl_FragColor = vec4(uColor * edge * fade * streak * drift * uOpacity, 1.0);
   }`;
 
 const moteVert = /* glsl */ `
@@ -63,7 +68,7 @@ const moteVert = /* glsl */ `
     p.x += sin(uTime * 0.31 + aSeed.y * 20.0) * 0.06;
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * mv;
-    gl_PointSize = uScale * (0.6 + aSeed.x) / -mv.z;
+    gl_PointSize = min(uScale * (0.6 + aSeed.x) / -mv.z, uScale * 0.12); // no bokeh blobs up close
     float tw = 0.65 + 0.35 * sin(uTime * (0.7 + aSeed.y) + aSeed.x * 30.0);
     vA = smoothstep(0.0, 0.12, h) * smoothstep(1.0, 0.8, h) * tw;
   }`;
@@ -90,6 +95,7 @@ export function Daylight({ narrow }: { narrow: boolean }) {
     return g;
   }, []);
   const moteMat = useRef<THREE.ShaderMaterial>(null);
+  const shaftMat = useRef<THREE.ShaderMaterial>(null);
   const moteUniforms = useMemo(
     () => ({
       uTime: { value: 0 },
@@ -104,12 +110,13 @@ export function Daylight({ narrow }: { narrow: boolean }) {
     [],
   );
   const shaftUniforms = useMemo(
-    () => ({ uColor: { value: new THREE.Color("#dfe9ff") }, uOpacity: { value: 0.16 }, uH: { value: H } }),
+    () => ({ uColor: { value: new THREE.Color("#fff0d6") }, uOpacity: { value: 0.28 }, uH: { value: H }, uTime: { value: 0 } }),
     [],
   );
 
   useFrame(({ gl }) => {
     const m = moteMat.current;
+    if (shaftMat.current) shaftMat.current.uniforms.uTime.value = interiorClock.t;
     if (!m) return;
     m.uniforms.uTime.value = interiorClock.t;
     m.uniforms.uScale.value = (narrow ? 26 : 34) * gl.getPixelRatio();
@@ -127,20 +134,24 @@ export function Daylight({ narrow }: { narrow: boolean }) {
         position={lightPos.toArray()}
         target={target}
         angle={angle}
-        penumbra={0.75}
-        intensity={95}
+        penumbra={0.8}
+        intensity={190}
         distance={18}
         decay={1.7}
-        color="#eef3ff"
+        color="#fff2dc"
         castShadow
         shadow-mapSize={[1024, 1024]}
         shadow-bias={-0.0004}
+        shadow-radius={4}
         shadow-normalBias={0.03}
         shadow-camera-near={2}
         shadow-camera-far={14}
       />
+      {/* sky light pouring in through the crown, catching the uni poles' top ends */}
+      <pointLight position={[0, TOONO_Y - 0.2, 0]} color="#d6e2f2" intensity={7} distance={6.5} decay={1.8} />
       <mesh geometry={shaft} renderOrder={5}>
         <shaderMaterial
+          ref={shaftMat}
           vertexShader={shaftVert}
           fragmentShader={shaftFrag}
           uniforms={shaftUniforms}

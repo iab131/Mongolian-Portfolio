@@ -10,10 +10,12 @@ import { projectsInGer } from "@/content/projects";
 export function ProjectList({ onSelect }: { onSelect?: (slug: string) => void }) {
   return (
     <div className="project-list">
-      {gers.map((g) => (
+      {gers.map((g, gi) => (
         <section key={g.id} className="list-ger" style={{ "--accent": g.accent } as React.CSSProperties}>
           <header className="list-ger-head">
-            <span className="orn" aria-hidden />
+            <span className="list-ger-index" aria-hidden>
+              {String(gi + 1).padStart(2, "0")}
+            </span>
             <h2>{g.name}</h2>
             <p>{g.blurb}</p>
           </header>
@@ -21,17 +23,14 @@ export function ProjectList({ onSelect }: { onSelect?: (slug: string) => void })
             {projectsInGer(g.id).map((p) => {
               const inner = (
                 <>
-                  <span className="card-thumb">
-                    {p.image ? (
+                  {p.image && (
+                    <span className="card-thumb">
                       <Image src={p.image} alt="" width={320} height={200} sizes="(max-width: 640px) 100vw, 320px" />
-                    ) : (
-                      <span className="card-glyph" aria-hidden>
-                        {p.title[0]}
-                      </span>
-                    )}
-                    {p.featured && <span className="badge card-badge">Featured</span>}
-                  </span>
+                      {p.featured && <span className="badge card-badge">Featured</span>}
+                    </span>
+                  )}
                   <span className="card-body">
+                    {!p.image && p.featured && <span className="badge">Featured</span>}
                     <strong>{p.title}</strong>
                     <span>{p.pitch}</span>
                   </span>

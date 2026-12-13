@@ -148,3 +148,214 @@ export function feltTexture(): THREE.CanvasTexture {
   cache.set("felt", t);
   return t;
 }
+
+// ───────────────────────── Outdoor cover + door textures ─────────────────────────
+
+/** Small seeded value-noise field, tileable over `period` cells. */
+function valueNoise(seed: number, period: number) {
+  let s = seed;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const grid = Array.from({ length: period * period }, rnd);
+  const at = (x: number, y: number) => grid[(((y % period) + period) % period) * period + (((x % period) + period) % period)];
+  return (x: number, y: number) => {
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const fx = x - xi;
+    const fy = y - yi;
+    const u = fx * fx * (3 - 2 * fx);
+    const v = fy * fy * (3 - 2 * fy);
+    const a = at(xi, yi) + (at(xi + 1, yi) - at(xi, yi)) * u;
+    const b = at(xi, yi + 1) + (at(xi + 1, yi + 1) - at(xi, yi + 1)) * u;
+    return a + (b - a) * v;
+  };
+}
+
+/**
+ * Weathered canvas over felt, the outer cover of a ger. Greyscale-ish (multiply with a base colour):
+ * soft mottling, a fine weave, faint vertical rain stains, and one stitched panel seam per tile.
+ * One tile is meant to span ~2.4 m.
+ */
+export function coverTexture(): THREE.CanvasTexture {
+  const hit = cache.get("cover");
+  if (hit) return hit;
+  const N = 512;
+  const c = document.createElement("canvas");
+  c.width = c.height = N;
+  const g = c.getContext("2d")!;
+  const img = g.createImageData(N, N);
+  const n1 = valueNoise(11, 8);
+  const n2 = valueNoise(23, 32);
+  const n3 = valueNoise(37, 128);
+  const streak = valueNoise(51, 16);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const u = x / N;
+      const v = y / N;
+      const m = 0.55 * n1(u * 8, v * 8) + 0.3 * n2(u * 32, v * 32) + 0.15 * n3(u * 128, v * 128);
+      // vertical rain stains: a function of u, broken up by the mottling
+      const st = Math.max(0, streak(u * 16, 0.5) - 0.55) * 0.3 * n1(u * 8 + 3, v * 8);
+      const val = 0.95 + (m - 0.5) * 0.1 - st * 0.6;
+      const i = (y * N + x) * 4;
+      img.data[i] = 255 * Math.min(1, val);
+      img.data[i + 1] = 255 * Math.min(1, val * 0.992);
+      img.data[i + 2] = 255 * Math.min(1, val * 0.965);
+      img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  // A panel seam: a folded double line with stitches, near the tile edge so it repeats as panels.
+  g.fillStyle = "rgba(90,78,60,0.16)";
+  g.fillRect(6, 0, 3, N);
+  g.fillStyle = "rgba(255,255,255,0.18)";
+  g.fillRect(9, 0, 2, N);
+  g.fillStyle = "rgba(80,68,52,0.28)";
+  for (let y = 0; y < N; y += 9) g.fillRect(14, y, 1, 5);
+  const t = finish(c);
+  cache.set("cover", t);
+  return t;
+}
+
+/** Diagonal twist for rope, tiles along u. */
+export function ropeTexture(): THREE.CanvasTexture {
+  const hit = cache.get("rope");
+  if (hit) return hit;
+  const c = document.createElement("canvas");
+  c.width = 32;
+  c.height = 32;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#c9b48e";
+  g.fillRect(0, 0, 32, 32);
+  g.strokeStyle = "rgba(70,50,30,0.55)";
+  g.lineWidth = 5;
+  for (let k = -32; k < 64; k += 16) {
+    g.beginPath();
+    g.moveTo(k, 0);
+    g.lineTo(k + 32, 32);
+    g.stroke();
+  }
+  g.strokeStyle = "rgba(255,245,220,0.35)";
+  g.lineWidth = 2;
+  for (let k = -32; k < 64; k += 16) {
+    g.beginPath();
+    g.moveTo(k + 6, 0);
+    g.lineTo(k + 38, 32);
+    g.stroke();
+  }
+  const t = finish(c);
+  cache.set("rope", t);
+  return t;
+}
+
+/**
+ * Painted ger door (two leaves): sun-faded orange paint over wood grain, a gold frame rule,
+ * key bands top and bottom, and a lozenge medallion on each leaf in the ger's accent. Wear at the base.
+ * Aspect 1:1.6 (w:h).
+ */
+export function doorTexture(accent: string): THREE.CanvasTexture {
+  const key = `door:${accent}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const W = 320;
+  const H = 512;
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const g = c.getContext("2d")!;
+  const gold = "#e2b44a";
+  // paint with grain
+  g.fillStyle = "#c4561f";
+  g.fillRect(0, 0, W, H);
+  const grain = valueNoise(5, 64);
+  const img = g.getImageData(0, 0, W, H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const k = (grain(x / 40, y / 3) - 0.5) * 0.14 + (grain(x / 7 + 9, y / 60) - 0.5) * 0.08;
+      const i = (y * W + x) * 4;
+      for (let ch = 0; ch < 3; ch++) img.data[i + ch] *= 1 + k;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  // outer gold rule and the centre seam between the leaves
+  g.strokeStyle = gold;
+  g.lineWidth = 8;
+  g.strokeRect(10, 10, W - 20, H - 20);
+  g.fillStyle = "rgba(40,14,4,0.75)";
+  g.fillRect(W / 2 - 2, 14, 4, H - 28);
+  // key bands top and bottom
+  const band = (y: number) => {
+    g.fillStyle = accent;
+    g.fillRect(22, y, W - 44, 56);
+    g.strokeStyle = gold;
+    g.lineWidth = 3;
+    g.strokeRect(22, y, W - 44, 56);
+    for (let x = 30; x < W - 70; x += 46) keyCell(g, x, y + 8, 40, 5);
+  };
+  band(24);
+  band(H - 82);
+  // a leaf panel with a lozenge medallion
+  const leaf = (x0: number) => {
+    const w = W / 2 - 34;
+    const y0 = 96;
+    const h = H - 96 - 96;
+    g.strokeStyle = gold;
+    g.lineWidth = 4;
+    g.strokeRect(x0, y0, w, h);
+    const cx = x0 + w / 2;
+    const cy = y0 + h / 2;
+    for (const [r, col] of [
+      [w * 0.46, gold],
+      [w * 0.36, accent],
+      [w * 0.22, gold],
+      [w * 0.12, "#c4561f"],
+    ] as const) {
+      g.fillStyle = col;
+      g.beginPath();
+      g.moveTo(cx, cy - r * 1.6);
+      g.lineTo(cx + r, cy);
+      g.lineTo(cx, cy + r * 1.6);
+      g.lineTo(cx - r, cy);
+      g.closePath();
+      g.fill();
+    }
+    // small corner curls
+    g.strokeStyle = gold;
+    g.lineWidth = 3;
+    for (const [px, py, sx, sy] of [
+      [x0 + 8, y0 + 8, 1, 1],
+      [x0 + w - 8, y0 + 8, -1, 1],
+      [x0 + 8, y0 + h - 8, 1, -1],
+      [x0 + w - 8, y0 + h - 8, -1, -1],
+    ]) {
+      g.beginPath();
+      g.moveTo(px, py + sy * 22);
+      g.lineTo(px, py);
+      g.lineTo(px + sx * 22, py);
+      g.lineTo(px + sx * 22, py + sy * 10);
+      g.lineTo(px + sx * 10, py + sy * 10);
+      g.stroke();
+    }
+  };
+  leaf(22);
+  leaf(W / 2 + 12);
+  // ~15 % dusty brown over everything: old paint, not fresh enamel
+  g.fillStyle = "rgba(120,96,70,0.15)";
+  g.fillRect(0, 0, W, H);
+  // sun fade at the top; the lower third bleached and dulled by dust kicked up from the ground
+  const fade = g.createLinearGradient(0, 0, 0, H);
+  fade.addColorStop(0, "rgba(255,236,200,0.10)");
+  fade.addColorStop(0.62, "rgba(0,0,0,0)");
+  fade.addColorStop(0.67, "rgba(200,180,150,0.12)");
+  fade.addColorStop(1, "rgba(150,125,95,0.42)");
+  g.fillStyle = fade;
+  g.fillRect(0, 0, W, H);
+  let s = 3;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  g.fillStyle = "rgba(235,215,180,0.35)";
+  for (let i = 0; i < 60; i++) {
+    const y = H - Math.pow(rnd(), 2) * 200;
+    g.fillRect(rnd() * W, y, 1 + rnd() * 4, 1 + rnd() * 2);
+  }
+  const t = finish(c);
+  cache.set(key, t);
+  return t;
+}

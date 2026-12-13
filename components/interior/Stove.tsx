@@ -79,9 +79,13 @@ export function Stove({ kit }: { kit: Kit }) {
   const glow = useRef<THREE.Mesh>(null);
   useFrame(() => {
     const t = interiorClock.t;
-    const f = 1 + Math.sin(t * 7.3) * 0.07 + Math.sin(t * 17.1 + 1.3) * 0.05 + Math.sin(t * 2.1) * 0.04;
-    if (light.current) light.current.intensity = 5.5 * f;
-    if (grate.current) grate.current.emissiveIntensity = 2.4 * f;
+    // dung/wood fire: a slow breathing swell with irregular faster licks (incommensurate sines)
+    const f = 1 + Math.sin(t * 1.3) * 0.06 + Math.sin(t * 4.7 + 0.8) * 0.05 + Math.sin(t * 11.3 + 1.3) * 0.035 * (0.6 + 0.4 * Math.sin(t * 0.7)) + Math.sin(t * 23.9) * 0.015;
+    if (light.current) {
+      light.current.intensity = 9 * f;
+      light.current.position.x = Math.sin(t * 3.1) * 0.03; // the flame moves, so shadows do too
+    }
+    if (grate.current) grate.current.emissiveIntensity = 2.6 * f;
     if (glow.current) glow.current.scale.setScalar(0.9 + (f - 1) * 1.5);
   });
   return (
@@ -99,10 +103,10 @@ export function Stove({ kit }: { kit: Kit }) {
       {/* soft light card spilling from the fire door */}
       <mesh ref={glow} position={[0, LEG + 0.26, D / 2 + 0.09]}>
         <planeGeometry args={[0.9, 0.7]} />
-        <meshBasicMaterial map={glowTexture()} color="#ff8a3a" transparent opacity={0.35} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
+        <meshBasicMaterial map={glowTexture()} color="#ff7a2e" transparent opacity={0.28} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
       </mesh>
       <mesh geometry={kettleGeo()} material={kit.copper} position={[-0.2, TOP + 0.04, 0.12]} rotation={[0, 0.6, 0]} castShadow />
-      <pointLight ref={light} position={[0, 0.45, 0.75]} color="#ff9b52" intensity={5.5} distance={9} decay={1.6} />
+      <pointLight ref={light} position={[0, 0.4, 0.72]} color="#ff9a58" intensity={9} distance={5} decay={2} />
     </group>
   );
 }

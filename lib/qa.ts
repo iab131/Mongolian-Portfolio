@@ -26,8 +26,8 @@ async function canvasReady(timeoutMs = 8000) {
 const st = () => useStore.getState();
 
 const STATES: Record<string, () => void> = {
-  // Mid-gallop through camp, looking north at the About ger with the others either side.
-  ride: () => st().teleport({ x: -6, z: 26, yaw: -0.12, speed: 17 }),
+  // Galloping up the worn track from the spawn toward the About door; after ~2 s it is mid-camp, gers either side.
+  ride: () => st().teleport({ x: 2.4, z: 46, yaw: 0.05, speed: 17 }),
   // Close to a ger, enter prompt showing.
   "ger-door": () => {
     const s = gerSiteById.vision;

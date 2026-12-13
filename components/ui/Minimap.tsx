@@ -60,14 +60,7 @@ export function CampMap({
   return (
     <div className={`campmap ${className ?? ""}`}>
       <svg viewBox={`${CX - R} ${CZ - R} ${R * 2} ${R * 2}`} aria-hidden>
-        <defs>
-          <radialGradient id="cm-ground" cx="50%" cy="45%" r="60%">
-            <stop offset="0" stopColor="#a9ab52" />
-            <stop offset="0.7" stopColor="#7f8a3c" />
-            <stop offset="1" stopColor="#5c6a2e" />
-          </radialGradient>
-        </defs>
-        <circle cx={CX} cy={CZ} r={R - 0.5} fill="url(#cm-ground)" />
+        <circle cx={CX} cy={CZ} r={R - 0.5} className="cm-ground" />
         {/* Faint range rings and a meridian, like a painted compass rose */}
         <g className="cm-grid">
           <circle cx={CX} cy={CZ} r={R * 0.66} />
@@ -91,11 +84,10 @@ export function CampMap({
 
         {GER_SITES.map((s) => (
           <g key={s.id} transform={`translate(${s.x} ${s.z})`}>
-            <circle r={s.radius + 3.2} className="cm-ger-ring" />
-            <circle r={s.radius + 1.6} fill={gerById[s.id].accent} className="cm-ger" />
-            <circle r={s.radius * 0.3} className="cm-ger-crown" />
+            <circle r={6.5} className="cm-ger-ring" />
+            <circle r={3.4} fill={gerById[s.id].accent} className="cm-ger" />
             {labels && (
-              <text y={s.radius + 8} className="cm-label">
+              <text y={13} className="cm-label">
                 {gerById[s.id].name}
               </text>
             )}

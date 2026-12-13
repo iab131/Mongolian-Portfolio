@@ -2,14 +2,12 @@
 
 import { useLayoutEffect, useRef } from "react";
 import * as THREE from "three";
-import { box, cyl, DOOR_HALF, geo, type Kit, merge, onCircle, R, ringBand, TOONO_R, TOONO_Y, WALL_H } from "./kit";
+import { box, cyl, DOOR_HALF, geo, type Kit, LATH_N, LATH_R, merge, onCircle, R, ringBand, TOONO_R, TOONO_Y, WALL_H } from "./kit";
 
 // The ger's structure: floor, khana lattice wall, uni roof poles, toono crown,
 // bagana pillars and the painted door. Repeats are instanced; static parts merged.
 
-const LATH_N = 104; // laths per direction around the wall
 const LATH_SEG = 5; // straight segments per lath (follows the curve)
-const LATH_R = R - 0.06;
 const POLES = 60;
 
 function Lattice({ kit }: { kit: Kit }) {
@@ -58,16 +56,23 @@ function RoofPoles({ kit }: { kit: Kit }) {
     const m = ref.current;
     if (!m) return;
     const o = new THREE.Object3D();
-    const up = new THREE.Vector3(0, 1, 0);
     const a = new THREE.Vector3();
     const b = new THREE.Vector3();
+    const ax = new THREE.Vector3();
+    const tan = new THREE.Vector3();
+    const nrm = new THREE.Vector3();
+    const basis = new THREE.Matrix4();
     for (let i = 0; i < POLES; i++) {
       const phi = ((i + 0.5) / POLES) * Math.PI * 2;
       a.set(...onCircle(phi, R - 0.1, WALL_H - 0.02));
       b.set(...onCircle(phi, TOONO_R + 0.04, TOONO_Y - 0.06));
       o.position.copy(a).add(b).multiplyScalar(0.5);
-      o.position.y -= 0.05;
-      o.quaternion.setFromUnitVectors(up, b.clone().sub(a).normalize());
+      // hang the pole below the felt so its sides catch the light and it casts a shadow
+      ax.copy(b).sub(a).normalize();
+      tan.set(Math.cos(phi), 0, Math.sin(phi));
+      nrm.crossVectors(tan, ax);
+      o.position.addScaledVector(nrm, 0.06); // nrm points down into the room
+      o.quaternion.setFromRotationMatrix(basis.makeBasis(tan, ax, nrm));
       o.scale.set(1, a.distanceTo(b), 1);
       o.updateMatrix();
       m.setMatrixAt(i, o.matrix);
@@ -76,8 +81,8 @@ function RoofPoles({ kit }: { kit: Kit }) {
     m.computeBoundingSphere();
   }, []);
   return (
-    <instancedMesh ref={ref} args={[undefined, undefined, POLES]} material={kit.pole} frustumCulled={false}>
-      <cylinderGeometry args={[0.03, 0.042, 1, 6]} />
+    <instancedMesh ref={ref} args={[undefined, undefined, POLES]} material={kit.pole} frustumCulled={false} castShadow receiveShadow>
+      <boxGeometry args={[0.06, 1, 0.075]} />
     </instancedMesh>
   );
 }

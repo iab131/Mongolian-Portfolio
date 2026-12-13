@@ -13,7 +13,7 @@ import { Ovoo } from "./Ovoo";
 import { Particles, type ParticlesHandle } from "./Particles";
 import { Props } from "./Props";
 import { Rider } from "./Rider";
-import { HORIZON, SkyDome } from "./SkyDome";
+import { SkyDome, SteppeAtmosphere } from "./SkyDome";
 import { Terrain } from "./Terrain";
 
 const CHIMNEYS = GER_SITES.map(chimneyTop);
@@ -31,7 +31,7 @@ function ChimneySmoke() {
       }
     }
   });
-  return <Particles ref={pool} max={220} color="#efebe4" life={6} size0={0.6} size1={3.2} alpha={0.32} drag={0.35} rise={0.05} />;
+  return <Particles ref={pool} max={220} color="#efebe4" life={6} size0={0.6} size1={3.2} alpha={0.4} drag={0.35} rise={0.05} />;
 }
 
 export function WorldScene() {
@@ -40,10 +40,10 @@ export function WorldScene() {
   const high = quality === "high";
   return (
     <>
-      <fog attach="fog" args={[HORIZON, 80, 400]} />
-      {/* Key = sun (in Rider, follows the horse). Fill = sky/ground bounce. Rim = cool back light. */}
-      <hemisphereLight args={["#b7d2ff", "#7a6a3a", 1.05]} />
-      <directionalLight position={[-40, 25, -50]} intensity={0.55} color="#c9dcff" />
+      <SteppeAtmosphere />
+      {/* Key = warm sun (in Rider, follows the horse). Fill = cool sky above, warm grass bounce below. Rim = faint sky light from the side opposite the sun. */}
+      <hemisphereLight args={["#a9c4ec", "#6f6136", 0.95]} />
+      <directionalLight position={[-40, 25, -50]} intensity={0.35} color="#b9cdf0" />
       <SkyDome />
       <Terrain />
       <Grass count={high ? 90000 : 22000} />
