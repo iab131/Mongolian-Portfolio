@@ -3,7 +3,7 @@
 import { useFrame } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
-import { PartBuilder } from "@/lib/merge";
+import { fieldStone, PartBuilder } from "@/lib/merge";
 import { mergeStaticChildren } from "@/lib/mergeChildren";
 import { useStore } from "@/lib/store";
 import { heightAt } from "@/lib/terrain";
@@ -36,6 +36,54 @@ const kitExtra = () => {
 let extra: ReturnType<typeof kitExtra> | null = null;
 const camp = () => (extra ??= kitExtra());
 
+/** Additive flame card: noise-licked tongue, white-yellow core to orange to nothing. HDR so it blooms. */
+function flameMaterial(seed: number, uTime: { value: number }) {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime, uSeed: { value: seed } },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uSeed;
+      varying vec2 vUv;
+      float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float n(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h(i), h(i + vec2(1, 0)), u.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), u.x), u.y);
+      }
+      void main() {
+        vec2 p = vUv;
+        float t = uTime + uSeed * 7.3;
+        float f = n(vec2(p.x * 5.0 + uSeed * 13.0, p.y * 3.0 - t * 3.2)) * 0.6 + n(vec2(p.x * 11.0, p.y * 7.0 - t * 5.5)) * 0.4;
+        float x = (p.x - 0.5) * 2.0 + (f - 0.5) * 0.55 * p.y;
+        // tongue: wide at the base, pinched to a point, ragged by noise
+        float w = (1.0 - p.y) * 0.85 + 0.05;
+        float body = smoothstep(w, w * 0.35, abs(x)) * smoothstep(0.0, 0.08, p.y);
+        float a = body * smoothstep(0.15, 0.6, f + (1.0 - p.y) * 0.75);
+        vec3 col = mix(vec3(2.6, 0.55, 0.08), vec3(3.4, 2.1, 0.7), smoothstep(0.35, 0.9, a) * (1.0 - p.y));
+        gl_FragColor = vec4(col * a, a);
+      }
+    `,
+  });
+}
+
+/** [x, z, width, height, yaw] of each crossed flame card: one tall centre tongue and smaller licks around it. */
+const FLAME_CARDS: [number, number, number, number, number][] = [
+  [0, 0, 0.8, 1.05, 0],
+  [0, 0, 0.8, 0.95, 1.05],
+  [0.14, 0.06, 0.5, 0.6, 2.1],
+  [-0.12, -0.05, 0.5, 0.7, 0.5],
+  [0.02, -0.14, 0.45, 0.5, 1.6],
+];
+
 /** A patty: flattened, slightly irregular disc. */
 const patty = (r: number) => new THREE.CylinderGeometry(r, r * 1.08, r * 0.28, 7);
 
@@ -43,7 +91,7 @@ function buildFirePit() {
   const b = new PartBuilder();
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2;
-    b.add(i % 2 ? "stone" : "stoneLight", new THREE.DodecahedronGeometry(0.22, 0), [Math.cos(a) * 0.75, 0.1, Math.sin(a) * 0.75], [a, a * 1.7, 0], [1.2, 0.8, 1]);
+    b.add(i % 3 ? "stone" : "stoneLight", fieldStone(i * 7.3, 1), [Math.cos(a) * 0.78, 0.05, Math.sin(a) * 0.78], [a, a * 1.7, 0.3], [0.26 - (i % 3) * 0.03, 0.12, 0.2]);
   }
   // Argal leaning into a cone over the coals
   for (let i = 0; i < 7; i++) {
@@ -89,51 +137,34 @@ function Campfire({ light }: { light: boolean }) {
   const y = heightAt(FIRE.x, FIRE.z);
   const pit = useMemo(() => buildFirePit(), []);
   const pile = useMemo(() => buildArgalPile(), []);
-  const flames = useRef<(THREE.Mesh | null)[]>([]);
+  const flameTime = useMemo(() => ({ value: 0 }), []);
+  const flames = useMemo(() => [0, 1, 2, 3, 4].map((i) => flameMaterial(i * 0.37, flameTime)), [flameTime]);
   const lamp = useRef<THREE.PointLight>(null);
   const embers = useRef<ParticlesHandle>(null);
   const smoke = useRef<ParticlesHandle>(null);
   const acc = useRef(0);
-  // HDR colours (> 1) so only the fire blooms
-  const flameMats = useMemo(
-    () =>
-      [new THREE.Color(3.2, 1.3, 0.25), new THREE.Color(3.6, 2.2, 0.6), new THREE.Color(2.4, 0.7, 0.12)].map(
-        (c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }),
-      ),
-    [],
-  );
   const t = useRef(0);
   useFrame((_, dt) => {
     if (useStore.getState().paused) return;
     t.current += dt;
     const k = t.current;
-    flames.current.forEach((f, i) => {
-      if (!f) return;
-      const s = 1 + Math.sin(k * (9 + i * 2.3) + i) * 0.18 + Math.sin(k * 23 + i * 4) * 0.08;
-      f.scale.set(1 - (s - 1) * 0.5, s, 1 - (s - 1) * 0.5);
-      f.rotation.y = k * (0.8 + i * 0.3);
-    });
+    flameTime.value = k;
     if (lamp.current) lamp.current.intensity = 9 + Math.sin(k * 11) * 1.6 + Math.sin(k * 27) * 1.1;
     acc.current += dt;
     while (acc.current > 0.08) {
       acc.current -= 0.08;
       embers.current?.emit(FIRE.x + (Math.random() - 0.5) * 0.4, y + 0.5, FIRE.z + (Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.4, 1.4 + Math.random(), (Math.random() - 0.5) * 0.4);
-      if (Math.random() < 0.45) smoke.current?.emit(FIRE.x, y + 1.2, FIRE.z, 0.2 + Math.random() * 0.2, 0.8, 0.1);
+      if (Math.random() < 0.5) smoke.current?.emit(FIRE.x + (Math.random() - 0.5) * 0.3, y + 1.0, FIRE.z, 0.1, 0.7 + Math.random() * 0.3, 0.05);
     }
   });
-  const FLAMES: [number, number, number, number][] = [
-    [0, 0.42, 0, 0.32],
-    [0.12, 0.34, 0.08, 0.2],
-    [-0.1, 0.33, -0.07, 0.22],
-    [0.02, 0.5, -0.1, 0.14],
-  ];
   return (
     <>
       <Merged parts={pit} pos={[FIRE.x, y, FIRE.z]} />
       <Merged parts={pile} pos={[FIRE.x + 2.2, y, FIRE.z - 0.8]} rotY={0.6} />
-      {FLAMES.map(([x, fy, z, r], i) => (
-        <mesh key={i} ref={(el) => void (flames.current[i] = el)} position={[FIRE.x + x, y + fy, FIRE.z + z]} material={flameMats[i % 3]}>
-          <coneGeometry args={[r, r * 3.4, 6]} />
+      {/* three crossed flame cards; the shader licks and flickers them */}
+      {FLAME_CARDS.map(([x, z, w, h, rot], i) => (
+        <mesh key={i} position={[FIRE.x + x, y + 0.12 + h / 2, FIRE.z + z]} rotation={[0, rot, 0]} material={flames[i]} renderOrder={3}>
+          <planeGeometry args={[w, h]} />
         </mesh>
       ))}
       {light && <pointLight ref={lamp} position={[FIRE.x, y + 0.9, FIRE.z]} color="#ff9a40" distance={12} decay={1.6} intensity={9} />}
@@ -141,8 +172,8 @@ function Campfire({ light }: { light: boolean }) {
         <planeGeometry args={[3, 3]} />
         <meshBasicMaterial map={contactTexture()} transparent depthWrite={false} />
       </mesh>
-      <Particles ref={embers} max={60} color="#ffb347" life={1.4} size0={0.08} size1={0.03} alpha={1} drag={0.6} rise={0.4} />
-      <Particles ref={smoke} max={60} color="#d9d4cc" life={4.5} size0={0.5} size1={2.6} alpha={0.28} drag={0.4} rise={0.1} />
+      <Particles ref={embers} max={60} color="#ffb347" life={1.4} size0={0.08} size1={0.03} alpha={1} drag={0.6} rise={0.4} soft={0} />
+      <Particles ref={smoke} max={70} color="#cfc9c0" life={5} size0={0.4} size1={2.8} alpha={0.22} drag={0.4} rise={0.1} />
     </>
   );
 }

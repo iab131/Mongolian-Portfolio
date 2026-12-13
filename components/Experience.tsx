@@ -6,6 +6,7 @@ import { gerById, gers } from "@/content/gers";
 import { projectBySlug, projectsInGer } from "@/content/projects";
 import type { GerId, Project } from "@/content/types";
 import { initAudio, unlockAudio } from "@/lib/audio";
+import { setLabelOccluder } from "@/lib/labels";
 import { installQaHooks, qaEnabled } from "@/lib/qa";
 import { riderPose } from "@/lib/rider";
 import { useStore } from "@/lib/store";
@@ -15,24 +16,47 @@ import { ProjectDetail } from "./ui/ProjectDetail";
 import { ProjectList } from "./ui/ProjectList";
 import { TouchControls } from "./ui/TouchControls";
 
-const Stage = dynamic(() => import("./Stage"), { ssr: false, loading: () => <Loading /> });
+const Stage = dynamic(() => import("./Stage"), { ssr: false });
 
-function Loading() {
+/** Covers the first paint (server HTML included) and fades out once the canvas has drawn. */
+function useLoaded() {
+  const [phase, setPhase] = useState<"loading" | "leaving" | "done">("loading");
+  useEffect(() => {
+    let t = 0;
+    const poll = window.setInterval(() => {
+      if (document.querySelector(".fallback")) return window.clearInterval(poll);
+      if (!document.querySelector(".stage canvas")) return;
+      window.clearInterval(poll);
+      // A few frames for shaders to compile, so the reveal isn't a stutter.
+      t = window.setTimeout(() => {
+        setPhase("leaving");
+        t = window.setTimeout(() => setPhase("done"), 1000);
+      }, 500);
+    }, 100);
+    return () => {
+      window.clearInterval(poll);
+      window.clearTimeout(t);
+    };
+  }, []);
+  return phase;
+}
+
+function Loading({ leaving }: { leaving?: boolean }) {
   return (
-    <div className="loading" role="status" aria-live="polite">
-      <svg className="loading-land" viewBox="0 0 400 120" preserveAspectRatio="none" aria-hidden>
-        <path d="M0 70 L40 52 L78 64 L120 38 L160 58 L210 30 L262 60 L300 46 L346 62 L400 44 V120 H0 Z" className="ll-far" />
-        <path d="M0 86 L60 74 L130 84 L200 72 L280 82 L340 74 L400 80 V120 H0 Z" className="ll-near" />
-      </svg>
+    <div className={`loading${leaving ? " is-leaving" : ""}`} role="status" aria-live="polite" aria-busy={!leaving}>
       <div className="loading-inner">
-        <p className="loading-kicker">Enhe Bai · Portfolio</p>
-        <p className="loading-title">Riding out to the camp</p>
+        <span className="orn loading-orn" aria-hidden />
+        <p className="loading-title">Enhe Bai</p>
+        <p className="loading-sub">A ride across the steppe</p>
         <div className="loading-track" aria-hidden>
           <HorseGlyph className="loading-horse" />
           <span className="loading-line" />
         </div>
-        <p className="loading-sub">Saddling the horse…</p>
       </div>
+      <p className="loading-foot">
+        <span>Portfolio</span>
+        <span>Saddling the horse</span>
+      </p>
     </div>
   );
 }
@@ -127,6 +151,7 @@ export function Experience() {
   const s = useStore();
   const coarse = useCoarsePointer();
   const ridden = useHasRidden();
+  const loaded = useLoaded();
   const drawer = useLinger<Project>(s.projectSlug ? projectBySlug[s.projectSlug] : null, 260);
 
   useEffect(() => {
@@ -188,11 +213,12 @@ export function Experience() {
   const clear = !s.overlay && !s.projectSlug;
 
   return (
-    <main className={`experience${coarse ? " is-touch" : ""}`}>
+    <main className={`experience${coarse ? " is-touch" : ""}${loaded === "loading" ? "" : " is-ready"}${project ? " has-sheet" : ""}`}>
       <div className="stage" aria-hidden={!!s.overlay || !!s.projectSlug}>
         {webgl && <Stage />}
         <Labels />
       </div>
+      {loaded !== "done" && <Loading leaving={loaded === "leaving"} />}
 
       <TopBar showWorldButtons />
 
@@ -349,7 +375,8 @@ function TopBar({ showWorldButtons }: { showWorldButtons: boolean }) {
 
 function PanelClose({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);
-  useEffect(() => ref.current?.focus(), []);
+  // focusVisible:false: a mouse-opened panel should not show a ring; Tab still shows it.
+  useEffect(() => ref.current?.focus({ focusVisible: false } as FocusOptions), []);
   return (
     <button ref={ref} type="button" className="panel-close" onClick={onClose} aria-label="Close">
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
@@ -383,7 +410,6 @@ function Overlay({
           </div>
           <PanelClose onClose={onClose} />
         </div>
-        <span className="orn" aria-hidden />
         <div className="overlay-body">{children}</div>
       </div>
     </div>
@@ -395,15 +421,14 @@ function InteriorPanel({ gerId }: { gerId: GerId }) {
   const hoverSlug = useStore((s) => s.hoverSlug);
   const { openProject, exitGer, setHoverSlug } = useStore.getState();
   return (
-    <nav className="interior-panel" style={{ "--accent": ger.accent } as React.CSSProperties} aria-label={`${ger.name} projects`}>
-      <span className="orn" aria-hidden />
+    <nav ref={setLabelOccluder} className="interior-panel" style={{ "--accent": ger.accent } as React.CSSProperties} aria-label={`${ger.name} projects`}>
       <div className="interior-head">
         <p className="kicker">Inside the ger</p>
         <h2>{ger.name}</h2>
         <p className="interior-blurb">{ger.blurb}</p>
       </div>
       <ul className="interior-list">
-        {projectsInGer(gerId).map((p) => (
+        {projectsInGer(gerId).map((p, i) => (
           <li key={p.slug}>
             <button
               type="button"
@@ -414,7 +439,9 @@ function InteriorPanel({ gerId }: { gerId: GerId }) {
               onFocus={() => setHoverSlug(p.slug)}
               onBlur={() => setHoverSlug(null)}
             >
-              <span className="il-mark" aria-hidden />
+              <span className="il-mark" aria-hidden>
+                {String(i + 1).padStart(2, "0")}
+              </span>
               <span className="il-title">{p.title}</span>
               {p.featured && <span className="badge">Featured</span>}
             </button>

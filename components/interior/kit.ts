@@ -12,17 +12,21 @@ export const TOONO_Y = 4.3;
 export const TOONO_R = 0.9;
 /** Half-angle (radians) of the door opening in the lattice, centred on south. */
 export const DOOR_HALF = 0.13;
+/** Khana laths per direction around the wall, and their radius. */
+export const LATH_N = 104;
+export const LATH_R = R - 0.06;
 
+// Aged, hand-painted tones: oxide orange, burnished (not yellow) gold, smoke-warmed felt.
 export const PAL = {
-  orange: "#c8561e",
-  orangeLight: "#dc7036",
-  gold: "#e0ad4a",
-  cream: "#efe5cf",
-  felt: "#e6dbc3",
-  wood: "#7a4a2a",
-  woodDark: "#3d2516",
-  iron: "#2b2825",
-  copper: "#b8693a",
+  orange: "#a8441d",
+  orangeLight: "#b4532a",
+  gold: "#c39a52",
+  cream: "#e6d8bc",
+  felt: "#cfbd9b",
+  wood: "#6e4428",
+  woodDark: "#2e1c11",
+  iron: "#1f1d1b",
+  copper: "#a65f36",
 } as const;
 
 export type V3 = [number, number, number];
@@ -45,6 +49,8 @@ export function mix(a: string, b: string, t: number): string {
 export const shade = (hex: string, k: number) => (k < 1 ? mix(hex, "#000000", 1 - k) : mix(hex, "#ffffff", k - 1));
 /** The one dark accent tone used behind all accent ornament (keeps texture variants few). */
 export const darkAccent = (accent: string) => shade(accent, 0.55);
+/** Ger accents are bright UI colours; inside they read as old mineral pigment. */
+const pigment = (accent: string) => mix(accent, "#2b211b", 0.28);
 
 // ---------- procedural textures ----------
 
@@ -192,12 +198,12 @@ export const poleTexture = (accent: string) =>
 export const pillarTexture = (accent: string) =>
   cached(`pillar:${accent}`, () =>
     paint(256, 1024, (g) => {
-      g.fillStyle = PAL.orange;
+      g.fillStyle = mix(PAL.orange, "#5e4c40", 0.34); // pillars sit by the fire: keep them from going neon
       g.fillRect(0, 0, 256, 1024);
       const rnd = rng(5);
       g.globalAlpha = 0.12;
       for (let i = 0; i < 40; i++) {
-        g.fillStyle = rnd() > 0.5 ? "#7a2e0c" : "#f08a4a";
+        g.fillStyle = rnd() > 0.5 ? "#5e2a12" : "#b86c44";
         g.fillRect(rnd() * 256, 0, 1 + rnd() * 2, 1024);
       }
       g.globalAlpha = 1;
@@ -436,35 +442,126 @@ export function felt(repeatX: number, repeatY: number) {
 
 // ---------- materials ----------
 
-const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
+/**
+ * Baked "room light" for the round ger: darkens where surfaces meet (floor/wall foot,
+ * the eave under the roof, the bottom of furniture) the way soft bounce light does.
+ * Shader-only, so it costs nothing per object.
+ * kind: "floor" skips the ground-contact term and darkens the outer floor more;
+ * "felt" is the floor felt (pieced, worn); "wall" adds lattice contact shadow on the felt.
+ */
+type AOKind = "obj" | "floor" | "felt" | "wall";
 
-function buildKit(accent: string) {
+// pieced shirdeg: each wedge of felt sewn at its own angle, plus foot wear and stove soot
+const FELT_FRAG = /* glsl */ `
+  #ifdef USE_MAP
+  vec2 fp = vRoomP.xz;
+  float fr = length(fp);
+  float wedge = fr < 1.54 ? 0.0 : 1.0 + floor((atan(fp.y, fp.x) + 3.14159) / 6.28318 * 7.0);
+  float rot = wedge * 2.39996;
+  vec2 fuv = mat2(cos(rot), -sin(rot), sin(rot), cos(rot)) * fp * 0.9 + vec2(wedge * 0.37, wedge * 0.61);
+  vec4 sampledDiffuseColor = texture2D(map, fuv);
+  diffuseColor *= sampledDiffuseColor;
+  // sewn seams between wedges
+  float wa = fract((atan(fp.y, fp.x) + 3.14159) / 6.28318 * 7.0);
+  float seamD = min(wa, 1.0 - wa) * 6.28318 / 7.0 * fr;
+  diffuseColor.rgb *= fr < 1.6 ? 1.0 : 1.0 - 0.28 * (1.0 - smoothstep(0.0, 0.025, seamD));
+  // low-frequency mottling, foot-worn path from the door, soot around the stove
+  float n = sin(fp.x * 1.7 + sin(fp.y * 1.3)) * sin(fp.y * 1.9 + sin(fp.x * 0.9) * 1.4);
+  float path = (1.0 - smoothstep(0.35, 1.0, abs(fp.x))) * smoothstep(1.2, 3.4, fp.y);
+  float soot = 1.0 - smoothstep(0.55, 1.6, length(fp - vec2(0.0, 0.1)));
+  diffuseColor.rgb *= (1.0 + 0.07 * n) * (1.0 - 0.2 * path) * (1.0 - 0.4 * soot);
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.0, 0.93, 0.84), 0.6 * path + soot);
+  #endif`;
+
+// felt behind the khana lattice: darker overall, with a contact shadow just under each lath
+const WALL_TERM = (n: number, r: number) => /* glsl */ `
+  {
+    float u = atan(vRoomP.x, -vRoomP.z) * ${r.toFixed(3)};
+    float sp = ${((2 * Math.PI * r) / n).toFixed(4)};
+    float y = vRoomP.y + 0.018; // light comes from above, so the shadow sits below the lath
+    float d1 = abs(fract((u - y) / sp + 0.5) - 0.5) * sp;
+    float d2 = abs(fract((u + y) / sp + 0.5) - 0.5) * sp;
+    float d = min(d1, d2) * 0.7071;
+    float under = (1.0 - smoothstep(0.012, 0.05, d)) * (1.0 - smoothstep(${WALL_H.toFixed(2)} - 0.05, ${WALL_H.toFixed(2)}, vRoomP.y));
+    float doorGap = step(${(Math.PI - DOOR_HALF).toFixed(3)}, abs(atan(vRoomP.x, -vRoomP.z)));
+    ao *= mix(0.82 * (1.0 - 0.38 * under), 1.0, doorGap);
+  }`;
+
+function roomAO<M extends THREE.Material>(m: M, kind: AOKind = "obj"): M {
+  const floor = kind === "floor" || kind === "felt";
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vRoomP;")
+      .replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+        vec4 roomP = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+        roomP = instanceMatrix * roomP;
+        #endif
+        vRoomP = (modelMatrix * roomP).xyz;`,
+      );
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vRoomP;");
+    if (kind === "felt") sh.fragmentShader = sh.fragmentShader.replace("#include <map_fragment>", FELT_FRAG);
+    sh.fragmentShader = sh.fragmentShader.replace(
+      "#include <opaque_fragment>",
+      `float rr = length(vRoomP.xz) / ${R.toFixed(2)};
+        float yy = vRoomP.y;
+        float ao = 1.0;
+        ao *= 1.0 - 0.45 * smoothstep(0.72, 1.0, rr) * (1.0 - smoothstep(0.0, 0.9, yy));          // wall foot / floor edge
+        ao *= 1.0 - 0.4 * smoothstep(0.8, 1.0, rr) * exp(-pow((yy - ${WALL_H.toFixed(2)}) * 2.6, 2.0)); // eave
+        ao *= 1.0 - 0.18 * smoothstep(0.5, 1.0, rr) * smoothstep(${WALL_H.toFixed(2)}, ${WALL_H.toFixed(2)} + 0.8, yy); // roof falls off away from the crown
+        ${floor ? `ao *= 1.0 - 0.35 * smoothstep(${((R - 0.8) / R).toFixed(3)}, 1.0, rr); // outer 0.8 m of floor` : "ao *= mix(0.62, 1.0, smoothstep(0.0, 0.32, yy)); // ground contact"}
+        ${kind === "felt" ? "ao *= 1.0 - 0.22 * smoothstep(0.3, 0.65, rr); // felt falls into shade away from the hearth" : ""}
+        ${kind === "wall" ? WALL_TERM(LATH_N, LATH_R) : ""}
+        outgoingLight *= ao;
+        #include <opaque_fragment>`,
+    );
+  };
+  m.customProgramCacheKey = () => `roomAO:${kind}`;
+  return m;
+}
+
+const std = (p: THREE.MeshStandardMaterialParameters, kind: AOKind = "obj") => roomAO(new THREE.MeshStandardMaterial(p), kind);
+
+function repeated(t: THREE.Texture, x: number, y: number) {
+  const c = t.clone();
+  c.repeat.set(x, y);
+  c.needsUpdate = true;
+  return c;
+}
+
+function buildKit(uiAccent: string) {
+  const accent = pigment(uiAccent);
   const accentDark = darkAccent(accent);
+  const feltRough = feltTexture();
   return {
     accent,
-    paint: std({ color: PAL.orange, roughness: 0.55, metalness: 0 }),
-    lath: std({ color: PAL.orangeLight, roughness: 0.6 }),
-    gold: std({ color: PAL.gold, roughness: 0.32, metalness: 0.75 }),
-    woodDark: std({ color: PAL.woodDark, roughness: 0.75 }),
-    iron: std({ color: PAL.iron, roughness: 0.55, metalness: 0.55 }),
-    copper: std({ color: PAL.copper, roughness: 0.3, metalness: 0.8 }),
-    porcelain: std({ color: "#f3efe6", roughness: 0.25 }),
-    floor: std({ map: (() => { const t = planksTexture().clone(); t.repeat.set(4, 4); t.needsUpdate = true; return t; })(), roughness: 0.7 }),
-    feltFloor: std({ color: "#dccdb0", map: (() => { const t = shirdegTexture().clone(); t.repeat.set(7, 7); t.needsUpdate = true; return t; })(), roughness: 0.95 }),
-    feltWall: std({ color: PAL.felt, map: felt(40, 3), roughness: 0.95, side: THREE.BackSide }),
-    feltRoof: std({ color: "#f1e8d4", map: felt(36, 4), roughness: 0.95, side: THREE.BackSide }),
-    feltAccent: std({ color: accent, map: felt(4, 1), roughness: 0.9 }),
-    feltCream: std({ color: PAL.cream, map: felt(3, 1), roughness: 0.95 }),
-    pole: std({ map: poleTexture(accent), roughness: 0.55 }),
-    pillar: std({ map: pillarTexture(accent), roughness: 0.5 }),
-    rug: std({ map: rugTexture(accent), roughness: 0.95 }),
-    tapestry: std({ map: tapestryTexture(accent), roughness: 0.9, side: THREE.DoubleSide }),
-    door: std({ map: doorTexture(accent), roughness: 0.5 }),
+    // painted wood: a soft satin sheen, never plastic
+    paint: std({ color: PAL.orange, roughness: 0.48, metalness: 0 }),
+    lath: std({ color: mix(PAL.orangeLight, PAL.wood, 0.25), roughness: 0.66 }),
+    gold: std({ color: PAL.gold, roughness: 0.36, metalness: 0.85 }),
+    woodDark: std({ color: PAL.woodDark, roughness: 0.6 }),
+    iron: std({ color: PAL.iron, roughness: 0.62, metalness: 0.6 }),
+    copper: std({ color: PAL.copper, roughness: 0.34, metalness: 0.9 }),
+    porcelain: std({ color: "#ece6da", roughness: 0.22 }),
+    floor: std({ color: "#b89a80", map: repeated(planksTexture(), 4, 4), roughness: 0.62 }, "floor"),
+    feltFloor: std({ color: "#8f7f64", map: shirdegTexture(), roughness: 1 }, "felt"),
+    feltWall: std({ color: PAL.felt, map: felt(40, 3), roughnessMap: felt(40, 3), roughness: 1, side: THREE.BackSide }, "wall"),
+    feltRoof: std({ color: "#e2d5bb", map: felt(36, 4), roughness: 1, side: THREE.BackSide }),
+    feltAccent: std({ color: accent, map: felt(4, 1), roughness: 0.95 }),
+    feltCream: std({ color: PAL.cream, map: felt(3, 1), roughness: 1 }),
+    pole: std({ map: poleTexture(accent), roughness: 0.5 }),
+    pillar: std({ color: "#cbbfb6", map: pillarTexture(accent), roughness: 0.7 }),
+    rug: std({ map: rugTexture(accent), roughnessMap: repeated(feltRough, 3, 4), roughness: 1 }, "floor"),
+    tapestry: std({ map: tapestryTexture(accent), roughness: 0.95, side: THREE.DoubleSide }),
+    door: std({ map: doorTexture(accent), roughness: 0.45 }),
     medallion: std({ map: medallion(PAL.gold, accentDark, PAL.orangeLight), roughness: 0.5 }),
-    carpetBand: std({ map: band(PAL.cream, accentDark), roughness: 0.9 }),
+    carpetBand: std({ map: band(PAL.cream, accentDark), roughness: 0.95 }, "floor"),
     frieze: std({ map: band(PAL.gold, accentDark, 160), roughness: 0.6, side: THREE.BackSide }),
     bedBand: std({ map: band(PAL.gold, accentDark, 1), roughness: 0.6 }),
-    sky: new THREE.MeshBasicMaterial({ color: "#a9cdf0", toneMapped: false }),
+    // pale, slightly overexposed sky seen through the crown
+    sky: new THREE.MeshBasicMaterial({ color: "#d8e8f6", toneMapped: false }),
   };
 }
 
@@ -475,7 +572,8 @@ export function placeholderMaterial(accent: string, variant: number) {
   const key = `${accent}:${variant % 4}`;
   let m = phMats.get(key);
   if (!m) {
-    m = std({ map: placeholderTexture(accent, variant % 4), roughness: 0.9 });
+    const map = placeholderTexture(accent, variant % 4);
+    m = std({ map, emissive: "#ffffff", emissiveMap: map, emissiveIntensity: 0.12, roughness: 0.9 });
     phMats.set(key, m);
   }
   return m;

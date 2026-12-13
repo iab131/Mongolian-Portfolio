@@ -8,6 +8,7 @@ import { GER_SITES, OVOO } from "@/lib/layout";
 import { riderPose } from "@/lib/rider";
 import { useStore } from "@/lib/store";
 import { heightAt } from "@/lib/terrain";
+import { contactTexture } from "@/lib/worldMaterials";
 
 // The five snouts of the steppe: horses, camels, cattle, sheep and goats.
 // Each species is ONE instanced draw call. Legs swing and heads dip to graze in the vertex
@@ -52,12 +53,50 @@ class AnimalBuilder {
     return this;
   }
 
-  /** Four legs hanging from (x, py, z) hips/shoulders; trot-like diagonal phase pairs. */
-  legs(spots: [number, number][], py: number, len: number, r: number, shade: number, hoof = 0.3) {
+  /** Tapered limb from a to b (capsule-like: cylinder plus end spheres). Smooth organic forms. */
+  limb(a: V3, b: V3, r0: number, r1: number, shade: number, rig: Rig = BODY, tint?: [number, number, number], seg = 8, caps = 3) {
+    const va = new THREE.Vector3(...a);
+    const vb = new THREE.Vector3(...b);
+    const dir = vb.clone().sub(va);
+    const len = dir.length();
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+    const e = new THREE.Euler().setFromQuaternion(q);
+    const mid = va.clone().add(vb).multiplyScalar(0.5);
+    this.add(new THREE.CylinderGeometry(r1, r0, len, seg, 1, true), shade, [mid.x, mid.y, mid.z], [e.x, e.y, e.z], 1, rig, tint);
+    // caps: bit 1 rounds the a end, bit 2 the b end (skip ends another part already hides)
+    if (caps & 1) this.add(new THREE.SphereGeometry(r0, seg, 4), shade, a, [0, 0, 0], 1, rig, tint);
+    if (caps & 2) this.add(new THREE.SphereGeometry(r1, seg, 4), shade, b, [0, 0, 0], 1, rig, tint);
+    return this;
+  }
+
+  /** Ellipsoid blob; `lumpy` > 0 roughens it (wool, hair). */
+  blob(pos: V3, radii: V3, shade: number, rig: Rig = BODY, tint?: [number, number, number], lumpy = 0, seg = 11) {
+    const g = new THREE.SphereGeometry(1, seg, Math.round(seg * 0.7));
+    if (lumpy) {
+      const p = g.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i);
+        const y = p.getY(i);
+        const z = p.getZ(i);
+        const n = Math.sin(x * 9.1 + y * 3.3) * Math.sin(y * 8.7 - z * 2.9) * Math.sin(z * 9.7 + x * 4.1);
+        const k = 1 + lumpy * n;
+        p.setXYZ(i, x * k, y * k, z * k);
+      }
+      g.computeVertexNormals();
+    }
+    return this.add(g, shade, pos, [0, 0, 0], radii, rig, tint);
+  }
+
+  /** Four legs from hips/shoulders at height py down to the ground, trot-like diagonal pairs. */
+  legs(spots: [number, number][], py: number, r: number, shade: number, hoof = 0.3, knee = 0.5) {
     spots.forEach(([x, z], i) => {
       const rig: Rig = { kind: 1, py, pz: z, off: i === 0 || i === 3 ? 0 : 0.5 };
-      this.add(new THREE.CylinderGeometry(r, r * 0.75, len, 5), shade, [x, py - len / 2, z], [0, 0, 0], 1, rig);
-      this.add(new THREE.CylinderGeometry(r * 0.85, r * 0.95, 0.07, 5), hoof, [x, py - len + 0.035, z], [0, 0, 0], 1, rig);
+      const kneeY = py * knee;
+      // Thigh/shoulder muscle, part of the body so the leg reads as growing out of it.
+      this.blob([x * 0.85, py - r * 0.2, z], [r * 1.25, r * 2.3, r * 2.1], 1, BODY, undefined, 0, 7);
+      this.limb([x, py, z], [x, kneeY, z + 0.01], r, r * 0.62, shade, rig, undefined, 6, 2);
+      this.limb([x, kneeY, z + 0.01], [x, 0.06, z], r * 0.6, r * 0.55, shade, rig, undefined, 5, 0);
+      this.add(new THREE.CylinderGeometry(r * 0.6, r * 0.75, 0.08, 6), hoof, [x, 0.04, z], [0, 0, 0], 1, rig);
     });
     return this;
   }
@@ -65,110 +104,118 @@ class AnimalBuilder {
   build() {
     const g = mergeGeometries(this.geos, false)!;
     this.geos.forEach((x) => x.dispose());
+    // Baked ambient occlusion: darker belly and lower legs, lighter back.
+    g.computeBoundingBox();
+    const top = g.boundingBox!.max.y;
+    const p = g.attributes.position as THREE.BufferAttribute;
+    const n = g.attributes.normal as THREE.BufferAttribute;
+    const c = g.attributes.color as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      const up = THREE.MathUtils.smoothstep(n.getY(i), -0.7, 0.8);
+      const h = THREE.MathUtils.smoothstep(p.getY(i), 0, top * 0.55);
+      const k = (0.62 + 0.38 * up) * (0.7 + 0.3 * h);
+      c.setXYZ(i, c.getX(i) * k, c.getY(i) * k, c.getZ(i) * k);
+    }
     g.computeBoundingSphere();
     return g;
   }
 }
 
-const ico = (r: number, d = 1) => new THREE.IcosahedronGeometry(r, d);
-const box = (x: number, y: number, z: number) => new THREE.BoxGeometry(x, y, z);
-const cone = (r: number, h: number, s = 5) => new THREE.ConeGeometry(r, h, s);
-const cyl = (a: number, b: number, h: number, s = 6) => new THREE.CylinderGeometry(a, b, h, s);
+type V3 = [number, number, number];
 const head = (py: number, pz: number): Rig => ({ kind: 2, py, pz, off: 0 });
+const DARK: [number, number, number] = [0.55, 0.45, 0.38];
 
 function sheep() {
+  // Mongolian fat-tailed sheep: woolly white body, dark head, broad fat tail.
   const b = new AnimalBuilder();
-  b.add(ico(0.42), 1, [0, 0.66, 0], [0, 0, 0], [0.85, 0.75, 1.15]);
-  b.add(ico(0.2, 0), 1, [0, 0.82, 0.42], [0, 0, 0], [1, 0.9, 1]); // wool rump
-  const H = head(0.78, -0.36);
-  b.add(ico(0.18, 0), 1, [0, 0.8, -0.4], [0, 0, 0], 1, H); // wool cap
-  b.add(box(0.16, 0.2, 0.3), 0.28, [0, 0.72, -0.58], [0.5, 0, 0], 1, H);
-  for (const s of [-1, 1]) b.add(box(0.16, 0.05, 0.08), 0.28, [s * 0.13, 0.8, -0.5], [0, 0, s * 0.4], 1, H);
-  b.add(cone(0.08, 0.16, 4), 1, [0, 0.62, 0.55], [2.2, 0, 0]); // fat tail
-  b.legs([[-0.17, -0.28], [0.17, -0.28], [-0.17, 0.3], [0.17, 0.3]], 0.44, 0.44, 0.045, 0.28, 0.12);
+  b.blob([0, 0.66, 0.02], [0.34, 0.31, 0.52], 1, BODY, undefined, 0.06, 17);
+  b.blob([0, 0.6, 0.5], [0.19, 0.2, 0.13], 0.96, BODY, undefined, 0.05); // fat tail
+  const H = head(0.74, -0.42);
+  b.blob([0, 0.78, -0.42], [0.17, 0.17, 0.16], 1, H, undefined, 0.08); // wool at the poll
+  b.limb([0, 0.78, -0.5], [0, 0.66, -0.7], 0.105, 0.07, 0.3, H, DARK);
+  for (const s of [-1, 1]) b.blob([s * 0.12, 0.76, -0.52], [0.09, 0.03, 0.045], 0.3, H, DARK, 0, 8); // drooping ears
+  b.legs([[-0.15, -0.3], [0.15, -0.3], [-0.15, 0.3], [0.15, 0.3]], 0.5, 0.045, 0.3, 0.12);
   return b.build();
 }
 
 function goat() {
+  // Cashmere goat: lean body, long hair hanging below, swept-back horns, beard, upright tail.
   const b = new AnimalBuilder();
-  b.add(cyl(0.22, 0.24, 0.85, 7), 1, [0, 0.72, 0], [Math.PI / 2, 0, 0], [0.9, 1, 1.05]);
-  b.add(cone(0.06, 0.2, 4), 1, [0, 0.86, 0.46], [-0.7, 0, 0]); // perky tail
-  const H = head(0.85, -0.38);
-  b.add(cyl(0.08, 0.12, 0.38, 6), 1, [0, 0.95, -0.45], [-0.6, 0, 0], 1, H); // neck
-  b.add(box(0.15, 0.17, 0.3), 1, [0, 1.12, -0.6], [0.45, 0, 0], 1, H);
-  b.add(cone(0.035, 0.16, 4), 0.35, [0, 0.98, -0.7], [Math.PI, 0, 0], 1, H); // beard
+  b.blob([0, 0.74, 0], [0.22, 0.24, 0.46], 1);
+  b.blob([0, 0.62, 0.02], [0.2, 0.16, 0.42], 0.92, BODY, undefined, 0.06, 14); // long hair under the belly
+  b.limb([0, 0.82, 0.42], [0, 0.98, 0.5], 0.04, 0.02, 0.9); // tail
+  const H = head(0.86, -0.38);
+  b.limb([0, 0.82, -0.36], [0, 1.08, -0.56], 0.1, 0.075, 1, H); // neck
+  b.limb([0, 1.1, -0.58], [0, 0.98, -0.76], 0.075, 0.05, 1, H); // head
+  b.limb([0, 0.95, -0.72], [0, 0.82, -0.7], 0.03, 0.012, 0.5, H); // beard
   for (const s of [-1, 1]) {
-    b.add(cone(0.03, 0.3, 4), 0.55, [s * 0.06, 1.3, -0.52], [0.9, 0, s * 0.15], 1, H, [0.85, 0.8, 0.7]); // horns sweep back
-    b.add(box(0.12, 0.04, 0.06), 1, [s * 0.11, 1.17, -0.55], [0, 0, s * 0.5], 1, H);
+    b.limb([s * 0.05, 1.16, -0.58], [s * 0.09, 1.32, -0.48], 0.022, 0.016, 0.75, H, [0.85, 0.8, 0.7], 6);
+    b.limb([s * 0.09, 1.32, -0.48], [s * 0.13, 1.33, -0.34], 0.016, 0.008, 0.75, H, [0.85, 0.8, 0.7], 6);
+    b.blob([s * 0.09, 1.1, -0.56], [0.06, 0.02, 0.03], 1, H, undefined, 0, 8);
   }
-  b.legs([[-0.13, -0.3], [0.13, -0.3], [-0.13, 0.3], [0.13, 0.3]], 0.55, 0.55, 0.04, 0.6, 0.15);
+  b.legs([[-0.12, -0.3], [0.12, -0.3], [-0.12, 0.3], [0.12, 0.3]], 0.58, 0.04, 0.7, 0.15);
   return b.build();
 }
 
 function cow() {
+  // Yak-like Mongolian cattle: shoulder hump, low head, long hair skirt, bushy tail.
   const b = new AnimalBuilder();
-  b.add(box(0.62, 0.62, 1.45), 1, [0, 1.05, 0]);
-  b.add(box(0.56, 0.5, 0.4), 1, [0, 1.12, 0.72]); // hindquarters
-  b.add(box(0.5, 0.18, 1.2), 0.85, [0, 0.72, 0]); // belly shade
-  b.add(ico(0.12, 0), 0.9, [0, 0.66, 0.42], [0, 0, 0], [1, 0.7, 1], BODY, [1, 0.8, 0.8]); // udder
-  b.add(cyl(0.025, 0.035, 0.75, 4), 0.5, [0, 0.95, 0.95], [0.25, 0, 0]); // tail
-  b.add(ico(0.07, 0), 0.25, [0, 0.58, 1.02]); // tail tuft
-  const H = head(1.15, -0.72);
-  b.add(box(0.36, 0.42, 0.42), 1, [0, 1.15, -0.85], [0.3, 0, 0], 1, H); // neck/dewlap
-  b.add(box(0.3, 0.32, 0.5), 1, [0, 1.15, -1.12], [0.55, 0, 0], 1, H);
-  b.add(box(0.26, 0.2, 0.16), 0.75, [0, 0.98, -1.3], [0.55, 0, 0], 1, H, [1, 0.85, 0.8]); // muzzle
+  b.blob([0, 1.0, 0.05], [0.44, 0.46, 0.88], 1);
+  b.blob([0, 1.2, -0.4], [0.36, 0.34, 0.42], 1); // shoulder hump
+  b.blob([0, 0.82, 0.0], [0.36, 0.26, 0.7], 0.82, BODY, undefined, 0.07, 14); // shaggy belly hair
+  b.limb([0, 1.1, 0.85], [0, 0.6, 1.0], 0.05, 0.04, 0.9);
+  b.blob([0, 0.55, 1.0], [0.06, 0.12, 0.06], 0.6, BODY, undefined, 0.1, 8); // tail brush
+  const H = head(1.05, -0.72);
+  b.limb([0, 1.05, -0.75], [0, 0.95, -1.08], 0.24, 0.17, 1, H); // neck
+  b.limb([0, 0.98, -1.08], [0, 0.82, -1.3], 0.16, 0.11, 0.95, H); // head
+  b.blob([0, 0.78, -1.34], [0.1, 0.07, 0.06], 0.55, H, [1, 0.85, 0.8], 0, 8); // muzzle
   for (const s of [-1, 1]) {
-    b.add(cone(0.035, 0.3, 4), 0.95, [s * 0.22, 1.42, -1.0], [0.2, 0, s * -1.1], 1, H, [0.95, 0.9, 0.75]); // horns
-    b.add(box(0.16, 0.06, 0.08), 1, [s * 0.2, 1.3, -0.98], [0, 0, s * 0.3], 1, H); // ears
+    b.limb([s * 0.12, 1.08, -1.05], [s * 0.3, 1.16, -1.02], 0.035, 0.025, 0.95, H, [0.95, 0.9, 0.75], 6);
+    b.limb([s * 0.3, 1.16, -1.02], [s * 0.33, 1.32, -0.98], 0.025, 0.01, 0.95, H, [0.95, 0.9, 0.75], 6);
+    b.blob([s * 0.16, 1.0, -1.0], [0.08, 0.03, 0.05], 1, H, undefined, 0, 8);
   }
-  b.legs([[-0.22, -0.52], [0.22, -0.52], [-0.22, 0.58], [0.22, 0.58]], 0.82, 0.82, 0.08, 0.85, 0.2);
+  b.legs([[-0.22, -0.5], [0.22, -0.5], [-0.22, 0.55], [0.22, 0.55]], 0.8, 0.1, 0.85, 0.2);
   return b.build();
 }
 
 function camel() {
-  // Bactrian: two humps, long curved neck, shaggy throat and hump hair.
+  // Bactrian: two humps with shaggy tops, U-shaped neck, throat beard, long legs.
   const b = new AnimalBuilder();
-  b.add(ico(0.55, 1), 1, [0, 1.85, 0], [0, 0, 0], [0.75, 0.7, 1.35]);
-  for (const z of [-0.38, 0.32]) {
-    b.add(cone(0.3, 0.6, 7), 1, [0, 2.38, z], [0, 0, 0], [1, 1, 1.1]);
-    b.add(ico(0.18, 0), 0.62, [0, 2.66, z], [0, 0, 0], [1.1, 0.6, 1.1]); // shaggy hump tops
+  b.blob([0, 1.6, 0], [0.42, 0.4, 0.8], 1);
+  for (const z of [-0.32, 0.3]) {
+    b.blob([0, 1.86, z], [0.27, 0.34, 0.3], 1);
+    b.blob([0, 2.08, z], [0.17, 0.12, 0.2], 0.85, BODY, undefined, 0.12, 12); // shaggy hump tops
   }
-  b.add(cyl(0.03, 0.04, 0.6, 4), 0.6, [0, 1.75, 0.82], [0.35, 0, 0]); // tail
-  const H = head(2.0, -0.62);
-  b.add(cyl(0.13, 0.2, 0.75, 6), 1, [0, 1.85, -0.9], [1.0, 0, 0], 1, H); // lower neck, forward
-  b.add(cyl(0.11, 0.14, 0.7, 6), 1, [0, 2.25, -1.28], [-0.25, 0, 0], 1, H); // upper neck, rising
-  b.add(ico(0.15, 0), 0.62, [0, 1.95, -1.05], [0, 0, 0], [1, 1.4, 0.8], H); // throat beard
-  b.add(box(0.2, 0.22, 0.45), 1, [0, 2.6, -1.4], [0.15, 0, 0], 1, H);
-  b.add(box(0.16, 0.14, 0.18), 0.8, [0, 2.5, -1.62], [0.15, 0, 0], 1, H);
-  for (const s of [-1, 1]) b.add(cone(0.04, 0.1, 4), 1, [s * 0.09, 2.76, -1.3], [-0.3, 0, s * 0.3], 1, H);
-  b.legs([[-0.24, -0.42], [0.24, -0.42], [-0.24, 0.48], [0.24, 0.48]], 1.55, 1.55, 0.07, 0.9, 0.55);
-  // knee pads
-  for (const [x, z] of [[-0.24, -0.42], [0.24, -0.42]] as [number, number][]) {
-    b.add(ico(0.08, 0), 0.62, [x, 0.8, z], [0, 0, 0], 1, { kind: 1, py: 1.55, pz: z, off: x < 0 ? 0 : 0.5 });
-  }
+  b.limb([0, 1.72, 0.78], [0, 1.3, 0.9], 0.04, 0.03, 0.6);
+  const H = head(1.65, -0.62);
+  b.limb([0, 1.65, -0.62], [0, 1.45, -1.0], 0.2, 0.14, 1, H); // lower neck, forward and down
+  b.limb([0, 1.45, -1.0], [0, 1.95, -1.22], 0.14, 0.1, 1, H); // upper neck, rising
+  b.blob([0, 1.45, -0.9], [0.14, 0.2, 0.16], 0.62, H, undefined, 0.12, 10); // throat beard
+  b.limb([0, 2.0, -1.22], [0, 1.92, -1.55], 0.12, 0.08, 1, H); // head
+  for (const s of [-1, 1]) b.blob([s * 0.08, 2.08, -1.18], [0.03, 0.06, 0.03], 1, H, undefined, 0, 8);
+  b.legs([[-0.22, -0.45], [0.22, -0.45], [-0.22, 0.5], [0.22, 0.5]], 1.4, 0.1, 0.9, 0.55, 0.5);
   return b.build();
 }
 
 function horse() {
+  // Mongolian horse: stocky barrel, short legs, big head, thick neck, heavy mane and tail.
   const b = new AnimalBuilder();
-  b.add(cyl(0.38, 0.38, 1.1, 8), 1, [0, 1.3, 0], [Math.PI / 2, 0, 0]);
-  b.add(ico(0.42, 1), 1, [0, 1.32, -0.6], [0, 0, 0], [0.85, 1, 0.9]);
-  b.add(ico(0.44, 1), 1, [0, 1.36, 0.6], [0, 0, 0], [0.92, 0.98, 0.95]);
-  b.add(cyl(0.06, 0.12, 1.0, 5), 0.25, [0, 1.15, 1.0], [-0.35, 0, 0]); // long tail
-  const H = head(1.55, -0.75);
-  b.add(cyl(0.15, 0.26, 0.9, 7), 1, [0, 1.85, -0.98], [-0.72, 0, 0], 1, H);
-  b.add(box(0.07, 0.6, 0.12), 0.25, [0, 1.98, -0.88], [-0.72, 0, 0], 1, H); // mane
-  b.add(box(0.22, 0.24, 0.58), 1, [0, 2.12, -1.38], [0.75, 0, 0], 1, H);
-  b.add(box(0.18, 0.18, 0.2), 0.45, [0, 1.92, -1.58], [0.75, 0, 0], 1, H);
-  for (const s of [-1, 1]) b.add(cone(0.04, 0.15, 4), 1, [s * 0.08, 2.4, -1.2], [-0.2, 0, 0], 1, H);
-  b.legs([[-0.2, -0.65], [0.2, -0.65], [-0.2, 0.68], [0.2, 0.68]], 1.1, 1.1, 0.07, 0.4, 0.12);
+  b.blob([0, 1.07, 0], [0.34, 0.38, 0.84], 1, BODY, undefined, 0, 14);
+  b.limb([0, 1.15, 0.72], [0, 0.45, 0.92], 0.09, 0.07, 0.3, BODY, undefined, 6); // tail
+  const H = head(1.25, -0.55);
+  b.limb([0, 1.2, -0.55], [0, 1.6, -0.92], 0.23, 0.16, 1, H); // neck
+  b.add(new THREE.SphereGeometry(1, 10, 7), 0.3, [0, 1.58, -0.7], [0.82, 0, 0], [0.07, 0.1, 0.32], H); // mane along the crest
+  b.limb([0, 1.63, -0.98], [0, 1.27, -1.33], 0.15, 0.1, 1, H); // head: big, as on the stocky Mongolian breed
+  b.blob([0, 1.25, -1.35], [0.092, 0.08, 0.08], 0.5, H, undefined, 0, 8); // muzzle
+  for (const s of [-1, 1]) b.limb([s * 0.07, 1.72, -0.95], [s * 0.09, 1.85, -0.92], 0.034, 0.012, 1, H, undefined, 5);
+  b.legs([[-0.18, -0.48], [0.18, -0.48], [-0.18, 0.5], [0.18, 0.5]], 0.85, 0.105, 0.9, 0.12, 0.42); // thick legs, short cannons
   return b.build();
 }
 
 // ───────────────────────── Shared animated material ─────────────────────────
 
 function animalMaterial() {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 });
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
   m.onBeforeCompile = (shader) => {
     shader.vertexShader =
       "attribute vec4 aRig;\nattribute vec3 aGait;\n" +
@@ -220,7 +267,7 @@ export const SPECIES: Species[] = [
     stride: 2.4,
     amp: 0.45,
     scale: [0.92, 1.05],
-    coats: ["#8a5430", "#6b3a1f", "#a8743c", "#c9a46a", "#3b2a22", "#cfc8bc", "#9a6a3c"],
+    coats: ["#7a5236", "#5a3a26", "#94704c", "#bba07a", "#3b2a22", "#cfc8bc", "#8a6446", "#2e2622"],
     grazes: true,
   },
   {
@@ -235,7 +282,7 @@ export const SPECIES: Species[] = [
     stride: 2.8,
     amp: 0.32,
     scale: [0.95, 1.05],
-    coats: ["#b08a5a", "#9c7748", "#c6a06c", "#8c6a44"],
+    coats: ["#a68660", "#8f7352", "#b8996e", "#7e6448"],
     grazes: false,
   },
   {
@@ -250,7 +297,7 @@ export const SPECIES: Species[] = [
     stride: 1.8,
     amp: 0.3,
     scale: [0.9, 1.08],
-    coats: ["#5a3a26", "#2a2420", "#8b5a36", "#e8e2d6", "#6e4a30"],
+    coats: ["#4a382c", "#2e2622", "#5c4836", "#d8d0c4", "#6b5440", "#3a2e26"],
     grazes: true,
   },
   {
@@ -291,11 +338,17 @@ type Animal = { x: number; z: number; yaw: number; speed: number; tx: number; tz
 
 function Herd({ sp, count }: { sp: Species; count: number }) {
   const mesh = useRef<THREE.InstancedMesh>(null);
-  const { geometry, material, gait } = useMemo(() => {
+  const shadow = useRef<THREE.InstancedMesh>(null);
+  const { geometry, material, gait, foot, shadowGeo, shadowMat } = useMemo(() => {
     const geometry = sp.build();
     const gait = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute("aGait", gait);
-    return { geometry, material: animalMaterial(), gait };
+    // Soft contact shadow under each animal: the shadow map only covers the area near the rider.
+    const bb = geometry.boundingBox!;
+    const foot = [(bb.max.x - bb.min.x) * 1.9, (bb.max.z - bb.min.z) * 1.05];
+    const shadowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const shadowMat = new THREE.MeshBasicMaterial({ map: contactTexture(), transparent: true, opacity: 0.65, depthWrite: false });
+    return { geometry, material: animalMaterial(), gait, foot, shadowGeo, shadowMat };
   }, [sp, count]);
 
   const sim = useMemo(() => {
@@ -373,18 +426,31 @@ function Herd({ sp, count }: { sp: Species; count: number }) {
       g[i * 3 + 1] = sp.amp * moving * (a.speed > sp.walk * 1.5 ? 1.5 : 1);
       g[i * 3 + 2] = a.graze;
       const bob = Math.abs(Math.sin(a.phase)) * 0.04 * moving * a.scale;
-      o.position.set(a.x, heightAt(a.x, a.z) + bob, a.z);
+      const gy = heightAt(a.x, a.z);
+      o.position.set(a.x, gy + bob, a.z);
       o.rotation.set(0, a.yaw, 0);
       o.scale.setScalar(a.scale);
       o.updateMatrix();
       m.setMatrixAt(i, o.matrix);
+      if (shadow.current) {
+        o.position.y = gy + 0.04;
+        o.scale.set(foot[0] * a.scale, 1, foot[1] * a.scale);
+        o.updateMatrix();
+        shadow.current.setMatrixAt(i, o.matrix);
+      }
     });
     m.instanceMatrix.needsUpdate = true;
+    if (shadow.current) shadow.current.instanceMatrix.needsUpdate = true;
     gait.needsUpdate = true;
   });
 
-  // Herds roam, so skip per-frame bounds work: always draw (one call per species).
-  return <instancedMesh ref={mesh} args={[geometry, material, count]} castShadow receiveShadow frustumCulled={false} />;
+  // Herds roam, so skip per-frame bounds work: always draw (one call per species, plus one for the shadows).
+  return (
+    <>
+      <instancedMesh ref={mesh} args={[geometry, material, count]} castShadow receiveShadow frustumCulled={false} />
+      <instancedMesh ref={shadow} args={[shadowGeo, shadowMat, count]} frustumCulled={false} renderOrder={1} />
+    </>
+  );
 }
 
 export function Herds() {

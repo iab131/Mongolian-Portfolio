@@ -150,6 +150,8 @@ function Altar({ kit }: { kit: Kit }) {
           <meshStandardMaterial color="#000000" emissive="#ffc46a" emissiveIntensity={2.2} />
         </mesh>
       </group>
+      {/* the two butter lamps, as one warm light on the altar and the featured piece */}
+      <pointLight position={[0, AH + 0.35, AZ + 0.6]} color="#ffb366" intensity={1.6} distance={3} decay={2} />
       <mesh geometry={lampGlowGeo()} raycast={() => null}>
         <meshBasicMaterial map={glowTexture()} color="#ffb060" transparent opacity={0.45} depthWrite={false} blending={THREE.AdditiveBlending} />
       </mesh>
@@ -189,6 +191,7 @@ function Frame({
   size: Size;
   b: number;
   kit: Kit;
+  /** The inner gold fillet: it warms up on hover/selection. */
   bandMat: React.RefObject<THREE.MeshStandardMaterial | null>;
   halo: React.RefObject<THREE.MeshBasicMaterial | null>;
   hung: boolean;
@@ -197,27 +200,37 @@ function Frame({
   children: React.ReactNode;
 }) {
   const { w, h } = size;
+  // Gallery build-up, back to front: dark lacquered moulding, a narrow ornament band,
+  // a cream felt mat, a gold fillet, then the piece itself.
+  const m = crest ? 0.07 : 0.055;
+  const mw = w + 2 * m;
+  const mh = h + 2 * m;
   const bandTex = useMemo(() => band(PAL.gold, darkAccent(kit.accent), 1), [kit.accent]);
-  const outer = geo(`fb:${q(w)}:${q(h)}:${b}`, () => frameBand(w, h, b));
-  const lip = geo(`fl:${q(w)}:${q(h)}`, () => frameBand(w, h, 0.018));
-  const W = w + 2 * b;
-  const H = h + 2 * b;
+  const outer = geo(`fb:${q(mw)}:${q(mh)}:${b}`, () => frameBand(mw, mh, b));
+  const lip = geo(`fl:${q(w)}:${q(h)}`, () => frameBand(w, h, 0.012));
+  const W = mw + 2 * b;
+  const H = mh + 2 * b;
   return (
     <group position={[0, crest ? H / 2 : 0, 0]}>
       {crest && <mesh geometry={crestGeo(Math.min(1.3, W * 0.6))} position={[0, H / 2 + 0.005, -0.02]} scale={[1, 0.72, 1]} material={kit.paint} />}
       {/* soft light card on the wall behind the frame (hover/selection) */}
-      <mesh position={[0, 0, -0.03]} raycast={() => null}>
-        <planeGeometry args={[W * 1.7, H * 1.9]} />
-        <meshBasicMaterial ref={halo} map={glowTexture()} color="#ffd9a0" transparent opacity={0} depthWrite={false} blending={THREE.AdditiveBlending} />
+      <mesh position={[0, 0, -0.035]} raycast={() => null}>
+        <planeGeometry args={[W + 1.4, H + 1.2]} />
+        <meshBasicMaterial ref={halo} map={glowTexture()} color="#ffcf94" transparent opacity={0} depthWrite={false} blending={THREE.AdditiveBlending} />
       </mesh>
       {hung && <mesh geometry={cordsGeo(W, H)} material={kit.woodDark} />}
-      <mesh position={[0, 0, -0.005]} material={kit.woodDark} castShadow>
-        <boxGeometry args={[W + 0.04, H + 0.04, 0.035]} />
+      <mesh position={[0, 0, -0.016]} material={kit.woodDark} castShadow>
+        <boxGeometry args={[W + 0.03, H + 0.03, 0.04]} />
       </mesh>
-      <mesh geometry={outer} position={[0, 0, 0.014]}>
-        <meshStandardMaterial ref={bandMat} map={bandTex} emissive="#ffd59a" emissiveMap={bandTex} emissiveIntensity={0} roughness={0.5} metalness={0.1} />
+      <mesh geometry={outer} position={[0, 0, 0.0175]}>
+        <meshStandardMaterial map={bandTex} roughness={0.45} metalness={0.15} />
       </mesh>
-      <mesh geometry={lip} position={[0, 0, 0.016]} material={kit.gold} />
+      <mesh position={[0, 0, 0.012]} material={kit.feltCream}>
+        <planeGeometry args={[mw, mh]} />
+      </mesh>
+      <mesh geometry={lip} position={[0, 0, 0.016]}>
+        <meshStandardMaterial ref={bandMat} color={PAL.gold} roughness={0.32} metalness={0.85} emissive="#ffc77a" emissiveIntensity={0} />
+      </mesh>
       <mesh position={[0, 0, 0.015]}>
         <planeGeometry args={[w, h]} />
         {children}
@@ -228,7 +241,7 @@ function Frame({
 
 type FrameProps = Omit<React.ComponentProps<typeof Frame>, "size" | "children"> & { maxW: number; maxH: number };
 
-function Picture({ src, maxW, maxH, ...rest }: FrameProps & { src: string }) {
+function Picture({ src, maxW, maxH, screen, ...rest }: FrameProps & { src: string; screen: React.RefObject<THREE.MeshStandardMaterial | null> }) {
   const tex = useTexture(src, (t) => {
     const x = Array.isArray(t) ? t[0] : t;
     x.colorSpace = THREE.SRGBColorSpace;
@@ -237,7 +250,8 @@ function Picture({ src, maxW, maxH, ...rest }: FrameProps & { src: string }) {
   const im = tex.image as { width: number; height: number };
   return (
     <Frame size={fit(im.width / im.height, maxW, maxH)} {...rest}>
-      <meshBasicMaterial map={tex} toneMapped={false} />
+      {/* lit like a print, with a little self-light so it stays legible in the dim ger */}
+      <meshStandardMaterial ref={screen} map={tex} emissive="#ffffff" emissiveMap={tex} emissiveIntensity={0.32} roughness={0.55} />
     </Frame>
   );
 }
@@ -270,26 +284,29 @@ export function Hanging({
   const selected = useStore((s) => s.projectSlug === project.slug);
   const kit = getKit(gerById[project.ger].accent);
 
-  const maxW = featured ? 2.2 : 1.38;
-  const maxH = featured ? 1.05 : 0.92;
-  const b = featured ? 0.1 : 0.08;
+  const maxW = featured ? 2.0 : 1.22;
+  const maxH = featured ? 0.95 : 0.8;
+  const b = featured ? 0.075 : 0.055;
   const frameY = featured ? AH + 0.02 : 1.56;
   const frameZ = featured ? AZ + 0.2 : 0.07;
 
   const lift = useRef<THREE.Group>(null);
   const bandMat = useRef<THREE.MeshStandardMaterial>(null);
   const halo = useRef<THREE.MeshBasicMaterial>(null);
+  const screen = useRef<THREE.MeshStandardMaterial>(null);
   const k = useRef(0);
   const active = hover || selected;
   useFrame((_, dt) => {
-    k.current += ((active ? 1 : 0) - k.current) * (1 - Math.exp(-dt * 10));
+    k.current += ((active ? 1 : 0) - k.current) * (1 - Math.exp(-dt * 6));
     const v = k.current;
+    const e = v * v * (3 - 2 * v); // ease so the lift settles instead of snapping
     if (lift.current) {
-      lift.current.position.set(0, frameY + 0.03 * v, frameZ + 0.07 * v);
-      lift.current.scale.setScalar(1 + 0.03 * v);
+      lift.current.position.set(0, frameY + 0.015 * e, frameZ + 0.05 * e);
+      lift.current.scale.setScalar(1 + 0.02 * e);
     }
-    if (bandMat.current) bandMat.current.emissiveIntensity = 0.06 + 0.75 * v;
-    if (halo.current) halo.current.opacity = 0.42 * v;
+    if (bandMat.current) bandMat.current.emissiveIntensity = 1.4 * e;
+    if (halo.current) halo.current.opacity = 0.55 * e;
+    if (screen.current) screen.current.emissiveIntensity = 0.32 + 0.25 * e;
   });
 
   const over = (e: ThreeEvent<PointerEvent>) => {
@@ -318,7 +335,7 @@ export function Hanging({
         <group ref={lift} position={[0, frameY, frameZ]} rotation={[featured ? -0.04 : 0, 0, 0]}>
           {project.image ? (
             <Suspense fallback={<Placeholder {...frame} variant={variant} />}>
-              <Picture src={project.image} {...frame} />
+              <Picture src={project.image} screen={screen} {...frame} />
             </Suspense>
           ) : (
             <Placeholder {...frame} variant={variant} />

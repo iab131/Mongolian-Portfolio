@@ -20,11 +20,15 @@ export function Labels() {
           <div
             key={g.id}
             ref={(el) => setLabelEl(`ger-${g.id}`, el)}
+            data-anchor="bottom"
             className={`label3d ger-sign${nearGerId === g.id ? " is-near" : ""}`}
             style={{ "--accent": g.accent } as React.CSSProperties}
           >
-            <span className="ger-sign-band" aria-hidden />
-            <span className="ger-sign-name">{g.name}</span>
+            <span className="ger-sign-tag">
+              <span className="ger-sign-dot" aria-hidden />
+              <span className="ger-sign-name">{g.name}</span>
+            </span>
+            <span className="ger-sign-stem" aria-hidden />
           </div>
         ))}
       {mode === "interior" &&
